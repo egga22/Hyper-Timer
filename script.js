@@ -115,9 +115,8 @@
   }
 
   // --- START: Authentication and Sync Configuration ---
-  const RESTDB_URL = 'https://timerapp-1f65.restdb.io/rest/accounts'; // <-- IMPORTANT: SET THIS
-  const API_KEY = '68a65f75b349a309704b6cab'; // <-- IMPORTANT: SET THIS
-  
+  const cloud = window.HyperTimerCloud;
+
   let currentUser = null;
   let syncInFlight = null;
   let queuedTimerSync = false;
@@ -2218,15 +2217,14 @@
     cloudAccountMissing = false;
     try {
       const userRaw = localStorage.getItem(KEY_USER);
-      if (userRaw) {
+      if (userRaw && cloud?.hasSession()) {
         currentUser = JSON.parse(userRaw);
         if (currentUser) {
           if (!currentUser.id && currentUser._id) {
             currentUser.id = currentUser._id;
           }
           delete currentUser._id;
-          const storedRole = currentUser.role ?? currentUser.Role;
-          currentUser.role = normalizeRole(storedRole);
+          currentUser.role = ROLE_STANDARD;
           delete currentUser.Role;
           localStorage.setItem(KEY_USER, JSON.stringify(currentUser));
         }
@@ -3422,7 +3420,7 @@
       }
     } catch (error) {
         console.error("Auth error:", error);
-        alert("An error occurred. Please try again.");
+        alert(error.message || "An error occurred. Please try again.");
     } finally {
         submitBtn.disabled = false;
         const currentModeIsSignUp = $("#authTitle").textContent === "Sign Up";
@@ -3430,61 +3428,34 @@
     }
   }
 
+  const passwordSave = $("#settingsPasswordSave");
+  if (passwordSave) passwordSave.addEventListener("click", async () => {
+    const current = $("#settingsCurrentPassword");
+    const next = $("#settingsNewPassword");
+    const confirmPassword = $("#settingsConfirmPassword");
+    const status = $("#settingsPasswordStatus");
+    if (!current.value || next.value.length < 8 || next.value.length > 1024 || next.value !== confirmPassword.value) {
+      status.textContent = "Enter your current password and matching new passwords (8–1024 characters).";
+      return;
+    }
+    passwordSave.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      await cloud.changePassword(current.value, next.value);
+      current.value = next.value = confirmPassword.value = "";
+      status.textContent = "Password changed. Other sessions have been signed out.";
+    } catch (error) { status.textContent = error.message; }
+    finally { passwordSave.disabled = false; }
+  });
+
   async function handleSignUp(email, password) {
-    const checkResponse = await fetch(`${RESTDB_URL}?q={"email":"${email}"}`, {
-        headers: { 'x-apikey': API_KEY }
-    });
-    if (!checkResponse.ok) throw new Error("Network error checking user.");
-    const existingUsers = await checkResponse.json();
-    if (existingUsers.length > 0) {
-        alert("An account with this email already exists. Please log in.");
-        return;
-    }
-
-    const initialSettings = sanitizePreferences(DEFAULT_PREFERENCES);
-    const newUser = {
-        email,
-        password,
-        Role: ROLE_STANDARD,
-        timers: [], // Use JSON type, send empty array
-        last_modified: new Date().toISOString(), // Use DateTime type, send ISO string
-        Settings: initialSettings,
-        preferences: initialSettings
-    };
-    
-    const createResponse = await fetch(RESTDB_URL, {
-        method: 'POST',
-        headers: { 'x-apikey': API_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify(newUser)
-    });
-
-    if (createResponse.ok) {
-        alert("Account created successfully! Please log in.");
-        closeAuthDialog();
-        openAuthDialog(false);
-    } else {
-        alert("Failed to create account. Server returned an error.");
-    }
+    await cloud.signup(email, password);
+    closeAuthDialog();
+    openAuthDialog(false);
   }
 
   async function handleLogin(email, password) {
-    const response = await fetch(`${RESTDB_URL}?q={"email":"${email}"}`, {
-        headers: { 'x-apikey': API_KEY, }
-    });
-    if (!response.ok) throw new Error("Network error fetching user.");
-    const users = await response.json();
-
-    if (users.length === 0) {
-        alert("Error: No account found with that email.");
-        return;
-    }
-
-    const user = users[0];
-    if (user.password !== password) {
-        alert("Error: Incorrect password.");
-        return;
-    }
-
+    const user = await cloud.login(email, password);
     verifiedTimerBoard = false;
     timerSyncEpoch++;
     currentUser = { id: user._id, email: user.email, role: extractRoleFromRecord(user) };
@@ -3498,13 +3469,13 @@
     renderPreferencesStatus();
     updateUIForLoginState();
     closeAuthDialog();
-
     await syncTimers();
     refreshSmartTimers();
   }
 
-  function handleLogout() {
+  async function handleLogout() {
     if (confirm("Are you sure you want to log out? Your timers will remain on this device but will no longer sync.")) {
+      try { await cloud.logout(); } catch {}
       closeSettingsDialog();
       if (currentUser?.id && localStorage.getItem(syncStorageKey("base", currentUser.id))) {
         const base = activeSyncBaseline(currentUser.id);
@@ -3548,13 +3519,9 @@
     const epoch = timerSyncEpoch;
     const stillSignedIn = () => account === currentUser?.id && epoch === timerSyncEpoch;
     const fetchAccount = async () => {
-      const response = await fetch(`${RESTDB_URL}/${account}`, {
-        cache: "no-store",
-        headers: { "x-apikey": API_KEY }
-      });
-      if (response.status === 404 && stillSignedIn()) cloudAccountMissing = true;
-      if (!response.ok) throw new Error("Could not fetch remote data.");
-      return response.json();
+      const remote = await cloud.account();
+      if (remote._id !== account) throw new Error("Account identity changed. Sign in again.");
+      return remote;
     };
     async function reconcile() {
       cloudAccountMissing = false;
@@ -3652,19 +3619,7 @@
     if (cloudAccountMissing) {
       throw new Error("account-not-found");
     }
-    const response = await fetch(`${RESTDB_URL}/${currentUser.id}`, {
-      method: 'PATCH',
-      headers: { 'x-apikey': API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(partialPayload)
-    });
-    if (response.status === 404) {
-      cloudAccountMissing = true;
-      throw new Error("account-not-found");
-    }
-    if (!response.ok) {
-      throw new Error(`Server responded with ${response.status}`);
-    }
-    return response;
+    return cloud.patch(partialPayload);
   }
 
   async function pushPreferencesToCloud() {

@@ -424,6 +424,14 @@
         <button type="button" class="fullscreen-settings-launch" id="syncRecoveryOpen" aria-haspopup="dialog" hidden>
           <span><strong>Sync recovery</strong><span class="note">Download a previous copy of your timers.</span></span><span aria-hidden="true">›</span>
         </button>
+        <details class="settings-section" id="settingsPasswordSection">
+          <summary>Change password</summary>
+          <div class="field"><label for="settingsCurrentPassword">Current password</label><input id="settingsCurrentPassword" type="password" autocomplete="current-password"></div>
+          <div class="field"><label for="settingsNewPassword">New password</label><input id="settingsNewPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024"></div>
+          <div class="field"><label for="settingsConfirmPassword">Confirm new password</label><input id="settingsConfirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024"></div>
+          <button class="btn" type="button" id="settingsPasswordSave">Save password</button>
+          <div class="note" id="settingsPasswordStatus" role="status" aria-live="polite"></div>
+        </details>
         <div class="settings-role invisible" id="settingsRoleDisplay"></div>
         <div class="settings-section invisible" id="settingsLoopsSection">
           <div class="settings-summary">
@@ -596,6 +604,8 @@
   <div class="fullscreen-popup-footer"><button class="btn primary" type="button" id="templateApplySave" disabled>Load into editor</button></div>
 </dialog>
 
+<script src="cloud-config.js" defer></script>
+<script src="cloud.js" defer></script>
 <script src="script.js" defer></script>
 </body>
 </html>
