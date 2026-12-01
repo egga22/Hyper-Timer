@@ -35,6 +35,30 @@ const expose = `window.fullscreenTest = {
     const base = { name: 'Layout regression', mode: 'duration', duration: 3600000,
       total0: 3600000, start: Date.now() - 900000, color: '#6c7bff', color2: '#ff0000',
       units: 'hms', tick: 16, ms: 'off', triggers: [], loopConfig: { enabled: false } };
+    await page.evaluate(base => fullscreenTest.set([{ ...base, id: 'theater', style: 'ring' }]), base);
+    const theaterCard = page.locator('.card[data-id="theater"]');
+    const fullscreenButton = theaterCard.locator('[data-act="fullscreen"]');
+    await theaterCard.evaluate(card => {
+      card.nativeRequests = 0;
+      card.requestFullscreen = () => {
+        card.nativeRequests++;
+        return Promise.reject(new Error('Unexpected native fullscreen request'));
+      };
+    });
+    for (const exit of ['button', 'right-click', 'escape']) {
+      await fullscreenButton.click({ button: 'right' });
+      await theaterCard.evaluate(card => {
+        if (document.fullscreenElement || document.webkitFullscreenElement ||
+            !card.classList.contains('fullscreen-fallback')) throw new Error('Expected in-page theater mode');
+      });
+      const bounds = await theaterCard.boundingBox();
+      assert.deepEqual(bounds, { x: 0, y: 0, ...page.viewportSize() });
+      if (exit === 'escape') await page.keyboard.press('Escape');
+      else await fullscreenButton.click({ button: exit === 'right-click' ? 'right' : 'left' });
+      assert.equal(await page.locator('.fullscreen-fallback').count(), 0);
+    }
+    assert.equal(await theaterCard.evaluate(card => card.nativeRequests), 0);
+    console.log('PASS theater mode fills the viewport without requesting native fullscreen');
     let cycles = 0;
     for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);
