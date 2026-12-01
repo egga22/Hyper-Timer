@@ -7,6 +7,7 @@ const path = require('node:path');
 const root = process.env.TEST_ROOT || path.join(__dirname, '..');
 const expose = `window.fullscreenTest = {
   set(list) { timers = list.map(migrateTimer); render(); },
+  drawLetters,
   fallback(on) { document.querySelectorAll('.card').forEach(card => {
     card.requestFullscreen = on ? () => Promise.reject(new Error('Test CSS fallback')) : undefined;
   }); }
@@ -32,6 +33,48 @@ const expose = `window.fullscreenTest = {
     });
     await page.goto('https://hypertimer.test');
     await page.waitForFunction(() => !!window.fullscreenTest);
+    const letterLayouts = await page.evaluate(() => {
+      const card = document.createElement('div');
+      card.className = 'card fullscreen-fallback';
+      const wrap = card.appendChild(document.createElement('div'));
+      const canvas = wrap.appendChild(document.createElement('canvas'));
+      const context = canvas.getContext('2d');
+      let frame;
+      context.fillText = (text, x, y) => {
+        const metrics = context.measureText(text);
+        frame = { text, top: y - metrics.actualBoundingBoxAscent,
+          bottom: y + metrics.actualBoundingBoxDescent,
+          left: x - metrics.actualBoundingBoxLeft, right: x + metrics.actualBoundingBoxRight,
+          font: context.font, y };
+      };
+      const layouts = [];
+      const total = (26 ** 3 - 1) * 2000;
+      const dpr = devicePixelRatio;
+      for (const [width, height] of [[1760, 940], [1200, 350], [350, 700]]) {
+        Object.defineProperties(wrap, {
+          clientWidth: { value: width, configurable: true },
+          clientHeight: { value: height, configurable: true }
+        });
+        const frames = Array.from({ length: 26 }, (_, digit) => {
+          const index = 25 * 26 ** 2 + digit * 26 + 25;
+          fullscreenTest.drawLetters(canvas, { total0: total, paused: true,
+            leftWhenPaused: total - index * 2000, letters_n: 3 });
+          return frame;
+        });
+        layouts.push({ frames, width: canvas.width,
+          barTop: canvas.height - Math.max(6 * dpr, Math.round(canvas.height * .04)) - 10 * dpr });
+      }
+      return layouts;
+    });
+    for (const { frames, width, barTop } of letterLayouts) {
+      assert.equal(frames[18].text, 'ZSZ');
+      for (const frame of frames) {
+        assert.ok(frame.top > 0 && frame.bottom < barTop && frame.left > 0 && frame.right < width,
+          JSON.stringify({ frame, width, barTop }));
+        assert.equal(frame.font, frames[0].font, 'letters do not resize between frames');
+        assert.equal(frame.y, frames[0].y, 'letters do not shift baseline between frames');
+      }
+    }
     const base = { name: 'Layout regression', mode: 'duration', duration: 3600000,
       total0: 3600000, start: Date.now() - 900000, color: '#6c7bff', color2: '#ff0000',
       units: 'hms', tick: 16, ms: 'off', triggers: [], loopConfig: { enabled: false } };

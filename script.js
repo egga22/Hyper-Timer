@@ -4486,7 +4486,6 @@
     const elapsed = Math.max(0, total - rem);
 
     const plan = planLetters(Math.max(1000, total), t.letters_n||null);
-    const n = plan.n;
     const frameMs = plan.frameMs;
 
     const ctx = cvs.getContext('2d');
@@ -4506,37 +4505,43 @@
       return;
     }
 
-    let fs = Math.floor(cssH * (paired ? .84 : isFS ? 1.25 : 0.36));
-    const pad = Math.max(16, Math.floor(cssH * (isFS ? 0.02 : 0.12)));
-
-    ctx.save();
-    ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`;
-    let worst = "W".repeat(Math.max(1,n));
-    let wWorst = ctx.measureText(worst).width;
-    if (wWorst + pad*2 > availW){
-      const scale = (availW - pad*2) / wWorst;
-      fs = Math.max(10, Math.floor(fs * scale));
-      ctx.font = `${fs}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`;
-      wWorst = ctx.measureText(worst).width;
-    }
-    ctx.restore();
-
     const bw = Math.round(availW * dpr), bh = Math.round(cssH * dpr);
     if (cvs.width !== bw || cvs.height !== bh){ cvs.width = bw; cvs.height = bh; }
 
     const { text } = currentLetters(t);
     const w = cvs.width, h = cvs.height;
+    const fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+    const expanded = isFS || paired;
+    const barH = Math.max(6*dpr, Math.round(bh * 0.04));
+    const barTop = h - barH - 10*dpr;
+    const letterHeight = expanded && frameMs > 1000 ? Math.max(1, barTop) : h;
+    const pad = Math.max(16, Math.floor(cssH * (isFS ? 0.02 : 0.12))) * dpr;
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     ctx.clearRect(0,0,w,h);
-    ctx.font = `${fs*dpr}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`;
-    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = expanded ? 'alphabetic' : 'middle';
+    ctx.font = `100px ${fontFamily}`;
+    const width = ctx.measureText("W".repeat(plan.n)).width;
+    let size = Math.min(Math.floor(cssH * (paired ? .84 : isFS ? 1.25 : .36)) * dpr,
+      100 * Math.max(1, w - pad * 2) / width);
+    if (expanded) {
+      const metrics = ctx.measureText(alphabet);
+      const inkHeight = metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent;
+      if (inkHeight > 0) size = Math.min(size, 100 * Math.max(1, letterHeight - 4*dpr) / inkHeight);
+    }
+    ctx.font = `${Math.max(1, Math.floor(size))}px ${fontFamily}`;
+    let baseline = letterHeight / 2;
+    if (expanded) {
+      const metrics = ctx.measureText(alphabet);
+      baseline += ((metrics.actualBoundingBoxAscent || 0) - (metrics.actualBoundingBoxDescent || 0)) / 2;
+    }
     ctx.fillStyle = t.color || '#6c7bff';
-    ctx.fillText(text, w/2, h/2);
+    ctx.fillText(text, w/2, baseline);
 
     if (frameMs > 1000 && rem > 0){
       const phase = (elapsed % frameMs) / frameMs;
-      const barH = Math.max(6*dpr, Math.round(bh * 0.04));
       const barPad = Math.max(10*dpr, Math.round(bw * 0.04));
-      const x = barPad, y = h - barH - 10*dpr;
+      const x = barPad, y = barTop;
       const barW = w - barPad*2;
       ctx.fillStyle = 'rgba(255,255,255,.10)';
       ctx.fillRect(x, y, barW, barH);
