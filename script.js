@@ -4057,6 +4057,19 @@
 
       button.classList.toggle("fullscreen-visible", fullscreenControls.includes(button.dataset.act));
     });
+    actions.querySelector('[data-act="fullscreen"]').addEventListener("contextmenu", async ev => {
+      if (card.parentElement !== grid) return;
+      ev.preventDefault();
+      if (fallbackFullscreenCard === card) {
+        deactivateFallbackFullscreen(card);
+        returnToBoard();
+        return;
+      }
+      if (activeNativeFullscreenElement() && !await exitNativeFullscreenIfActive()) return;
+      if (!card.isConnected) return;
+      if (!boardReturn) captureBoardPosition(card, "fullscreen");
+      activateFallbackFullscreen(card);
+    });
     card.appendChild(actions);
 
     const title = document.createElement("div");
