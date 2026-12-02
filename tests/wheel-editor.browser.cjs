@@ -123,7 +123,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(letterStyles, ['bar', 'ring', 'pie', 'multibar', 'color', 'pro', 'none']);
     await page.locator('#wheelInterval').fill('8');
     await page.locator('#wheelForecast').fill(JSON.stringify({
-      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 30
+      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 18
     }));
     await page.locator('#wheelDuration').evaluate(input => {
       input.closest('details').open = true;
