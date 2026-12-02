@@ -3,6 +3,20 @@ import { spinDuration } from './schedule.mjs';
 const CIRCLE = 360;
 const modCircle = angle => ((angle % CIRCLE) + CIRCLE) % CIRCLE;
 
+function reachableLanding(from, minDegrees, maxDegrees, low, high, random) {
+  const minAngle = from + minDegrees;
+  const maxAngle = from + maxDegrees;
+  const inset = Math.min(1, (high - low) / 5);
+  const nextStart = minAngle + modCircle(-high + inset - minAngle);
+  const width = high - low - 2 * inset;
+  const previousEnd = nextStart + width - CIRCLE;
+  const startsInside = minAngle <= previousEnd;
+  const first = startsInside ? minAngle : nextStart;
+  const last = Math.min(maxAngle, startsInside ? previousEnd : nextStart + width);
+  // If the range cannot reach the result, continue to the first safe point in its wedge.
+  return first + Math.max(0, last - first) * random();
+}
+
 export function planMotion(outcome, options, startingAngles = [], random = Math.random) {
   const count = outcome.wheels.length;
   const total = spinDuration(count, options.duration, options.mode);
@@ -31,11 +45,8 @@ export function planMotion(outcome, options, startingAngles = [], random = Math.
       const firstTurn = Math.ceil((minDegrees - delta) / CIRCLE);
       const lastTurn = Math.floor((maxDegrees - delta) / CIRCLE);
       if (firstTurn > lastTurn) {
-        // A narrow range may not reach this landing from the old orientation.
-        // Set the idle angle before spinning so both bounds still hold.
-        const travel = minDegrees + (maxDegrees - minDegrees) * random();
-        const adjustedFrom = modCircle(target - travel);
-        return { ...wheel, from: adjustedFrom, to: adjustedFrom + travel, startAt, endAt };
+        const to = reachableLanding(from, minDegrees, maxDegrees, low, high, random);
+        return { ...wheel, from, to, startAt, endAt };
       }
       const turn = firstTurn + Math.min(lastTurn - firstTurn, Math.floor(random() * (lastTurn - firstTurn + 1)));
       return { ...wheel, from, to: from + turn * CIRCLE + delta, startAt, endAt };

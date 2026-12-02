@@ -212,8 +212,9 @@
           <div class="field"><label for="wheelDurationMode">Apply duration to</label><select id="wheelDurationMode"><option value="per-wheel">Each wheel</option><option value="total">Full stack</option></select></div>
           <div class="field-row">
             <div class="field"><label for="wheelMinDegrees">Minimum degrees</label><input id="wheelMinDegrees" type="number" min="1" value="360"></div>
-            <div class="field"><label for="wheelMaxDegrees">Maximum degrees</label><input id="wheelMaxDegrees" type="number" min="360" value="1080"></div>
+            <div class="field"><label for="wheelMaxDegrees">Maximum degrees</label><input id="wheelMaxDegrees" type="number" min="360" value="1080" aria-describedby="wheelRotationHelp"></div>
           </div>
+          <p class="small" id="wheelRotationHelp">With a tight range, a wheel may go past the maximum to reach the result from where it stopped.</p>
           <div class="field"><label for="wheelCountdown">Between spins</label><select id="wheelCountdown"><option value="bar">Bar</option><option value="ring">Ring</option><option value="pie">Pie</option><option value="multibar">Multi Bar</option><option value="letters">Letters</option><option value="color">Color</option><option value="pro">Pro Mode (Split)</option><option value="none">No animation</option></select></div>
         </details>
         <details>
