@@ -3438,7 +3438,7 @@
       const style = picker.value;
       const hasLetters = style === "letters" || style === "pro";
       const styleName = picker.selectedOptions[0]?.textContent;
-      summary.textContent = `${styleName} settings`;
+      summary.textContent = style === "multibar" ? "Stack colors" : `${styleName} settings`;
       details.hidden = style === "none";
       primary.hidden = !customColors.checked;
       secondary.hidden = !customColors.checked || !["color", "pro"].includes(style);
@@ -4766,7 +4766,7 @@
           wheelClient = client;
           if (card.isConnected) client.attachWheel(card, () => openEditor(t.id));
         }).catch(() => { subt.textContent = "Wheel could not be loaded."; });
-      } else subt.textContent = "Wheel requires Owner or Beta Tester access.";
+      } else subt.textContent = "Sign in to use Wheel timers.";
     } else if (splitStyle === "color"){
       const preview = createColorPreviewElement();
       card.appendChild(preview);
