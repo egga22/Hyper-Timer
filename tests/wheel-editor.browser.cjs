@@ -271,6 +271,26 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#wheelRssTitle').inputValue(), 'Release');
     await page.keyboard.press('Escape');
 
+    const fullscreen = configuredWheel.getByRole('button', { name: 'Fullscreen', exact: true });
+    const device = await page.context().newCDPSession(page);
+    await device.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await page.waitForFunction(() => matchMedia('(hover: none) and (pointer: coarse)').matches);
+    await fullscreen.click();
+    await page.waitForFunction(id => document.fullscreenElement?.dataset.id === id, source.id);
+    timers = timers.map(timer => timer.id === source.id ? { ...timer, name: 'Synced wheel title' } : timer);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    const syncedWheel = page.locator(`.card[data-id="${source.id}"]`);
+    await syncedWheel.getByText('Synced wheel title', { exact: true }).waitFor();
+    assert.ok(await syncedWheel.evaluate(card => card === document.fullscreenElement));
+    const syncedFullscreen = syncedWheel.getByRole('button', { name: 'Fullscreen', exact: true });
+    await syncedFullscreen.click();
+    await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.fullscreen-fallback'));
+    await device.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await syncedFullscreen.click({ button: 'right' });
+    assert.ok(await syncedWheel.evaluate(card => !document.fullscreenElement && card.classList.contains('fullscreen-fallback')));
+    await syncedFullscreen.click();
+    await page.waitForFunction(() => !document.querySelector('.fullscreen-fallback'));
+
     role = 'Standard';
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Standard'));

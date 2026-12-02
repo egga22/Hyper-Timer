@@ -199,8 +199,9 @@
   }
 
   async function tryEnterNativeFullscreen(card){
-    // In-page fullscreen survives screen lock on touch-first devices.
-    if (!card || window.matchMedia("(hover: none) and (pointer: coarse)").matches) return false;
+    if (!card) return false;
+    // Keep the screen-lock behavior for countdowns on touch-first devices.
+    if (card.dataset.displayStyle !== "wheel" && window.matchMedia("(hover: none) and (pointer: coarse)").matches) return false;
     const request = card.requestFullscreen || card.webkitRequestFullscreen || card.msRequestFullscreen;
     if (!request) return false;
     try {
@@ -4350,13 +4351,17 @@
     return preview;
   }
 
-  function createTimerCard(t, splitStyle=null){
+  function createTimerCard(t, splitStyle=null, nativeCard=null){
     const fallbackStyle = t.style || "bar";
     const displayStyle = splitStyle ? (splitStyle === "color" ? "color" : splitStyle) : fallbackStyle;
     const timerForVisual = displayStyle === (t.style || "") ? t : { ...t, style: displayStyle };
     const progress = visualProgress(t);
 
-    const card = document.createElement("div");
+    const card = nativeCard?.dataset.id === String(t.id)
+      && (nativeCard.dataset.proPart || null) === splitStyle
+      && nativeCard.dataset.displayStyle === displayStyle
+      ? nativeCard : document.createElement("div");
+    if (card === nativeCard) card.replaceChildren();
     card.className = "card";
     card.dataset.id = t.id;
     card.dataset.displayStyle = displayStyle;
@@ -4602,18 +4607,20 @@
     return card;
   }
 
-  function buildTimerCards(t){
+  function buildTimerCards(t, nativeCard=null){
     if (t.style === "pro"){
       ensureProSplitState(t);
       const splits = Array.isArray(t.splitStyles) && t.splitStyles.length ? t.splitStyles : PRO_SPLIT_STYLES;
-      return splits.map(styleName => createTimerCard(t, styleName));
+      return splits.map(styleName => createTimerCard(t, styleName, nativeCard));
     }
-    return [createTimerCard(t, null)];
+    return [createTimerCard(t, null, nativeCard)];
   }
 
   function render(){
     $("#deletedOpen").hidden = !readDeletedTimers().length;
-    const active = fallbackFullscreenCard || activeNativeFullscreenElement();
+    const native = activeNativeFullscreenElement();
+    const nativeCard = native?.parentElement === grid ? native : null;
+    const active = fallbackFullscreenCard || nativeCard;
     const fullscreenCard = active?.parentElement === grid ? active : null;
 
     $("#pairOpen").hidden = !userCanUseProMode();
@@ -4621,9 +4628,20 @@
     const visible = [...timers].sort((a,b) =>
       Number(b.pinned === true) - Number(a.pinned === true) || remainingMs(a) - remainingMs(b)
     );
-    grid.replaceChildren(...visible.flatMap(buildTimerCards));
+    const cards = visible.flatMap(timer => buildTimerCards(timer, nativeCard));
+    const nativeIndex = cards.indexOf(nativeCard);
+    if (nativeIndex !== -1) {
+      // Removing or moving the native fullscreen element exits fullscreen.
+      for (const child of [...grid.children]) {
+        if (child !== nativeCard) child.remove();
+      }
+      nativeCard.before(...cards.slice(0, nativeIndex));
+      nativeCard.after(...cards.slice(nativeIndex + 1));
+    } else {
+      grid.replaceChildren(...cards);
+    }
 
-    if (fullscreenCard) {
+    if (fullscreenCard && nativeIndex === -1) {
       const target = [...grid.children].find(card => card.dataset.id === fullscreenCard.dataset.id
         && card.dataset.proPart === fullscreenCard.dataset.proPart);
       if (target) activateFallbackFullscreen(target);
