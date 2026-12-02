@@ -178,17 +178,8 @@
           <input id="f_color" type="color" value="#6c7bff">
         </div>
         <div class="field" data-visual-field="f_units">
-          <label for="f_units">Units display</label>
-          <select id="f_units">
-            <option value="auto">Auto</option>
-            <option value="autopct">Auto with percentage</option>
-            <option value="d">Days only</option>
-            <option value="dhm">Days + hours + minutes</option>
-            <option value="hms">Hours:Minutes:Seconds</option>
-            <option value="ms">Minutes:Seconds</option>
-            <option value="s">Seconds only</option>
-            <option value="custom">Custom format…</option>
-          </select>
+          <label for="formatPreset">Time format</label>
+          <select id="formatPreset"></select>
         </div>
       </div>
       <div class="note" id="timerTemplateStaged" role="status" hidden></div>
@@ -197,11 +188,38 @@
         <input id="f_color2" type="color" value="#ff6c7b">
         <div class="note">Used for the Color animation style.</div>
       </div>
+      <details id="formatSettings" data-visual-field="f_units">
+        <summary>Time format settings</summary>
+        <div class="field">          <label for="f_units">Format type</label>
+          <select id="f_units">
+            <option value="auto">Auto</option>
+            <option value="autopct">Auto with percentage</option>
+            <option value="d">Days only</option>
+            <option value="dhm">Days + hours + minutes</option>
+            <option value="hms">Hours:Minutes:Seconds</option>
+            <option value="ms">Minutes:Seconds</option>
+            <option value="s">Seconds only</option>
+            <option value="custom">Custom tokens</option>
+          </select>
+        </div>
+        <div id="percentDigitsRow" class="field" hidden>
+          <label for="percentDigits">Percentage decimal places</label>
+          <input id="percentDigits" type="number" min="0" max="6" value="0">
+        </div>
       <div id="customFormatRow" class="field invisible">
         <label for="f_format">Custom time format</label>
         <input id="f_format" type="text" placeholder="{HH}:{mm}:{ss}">
-        <div class="note">Tokens: {DD},{HH},{mm},{ss},{ms3},{totalD},{totalH},{totalm},{totals},{name},{percent}</div>
+        <div class="note">Tokens include {auto}, {d}, {dhm}, {hms}, {ms}, {s}, {DD}, {HH}, {mm}, {ss}, {ms3}, {totalD}, {totalH}, {totalm}, {totals}, {name}, and {percent:2}% for two decimal places.</div>
       </div>
+        <div class="field"><label for="formatPresetName">Preset name</label><input id="formatPresetName" maxlength="80"></div>
+        <div class="settings-actions">
+          <button type="button" class="btn" id="formatPresetAdd">Create preset</button>
+          <button type="button" class="btn" id="formatPresetUpdate">Update preset</button>
+          <button type="button" class="btn" id="formatPresetUp">Move up</button>
+          <button type="button" class="btn" id="formatPresetDown">Move down</button>
+          <button type="button" class="btn" id="formatPresetDelete">Delete preset</button>
+        </div>
+      </details>
       <details id="advancedVisuals">
         <summary>Advanced visuals</summary>
         <div class="field-row">
@@ -781,6 +799,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=16" defer></script>
-<script src="script.js?v=23" defer></script>
+<script src="script.js?v=25" defer></script>
 </body>
 </html>
