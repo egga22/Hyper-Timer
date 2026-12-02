@@ -131,7 +131,7 @@ function makeStack(stack, outcome, colors, angles = []) {
 }
 
 const replaying = new WeakMap();
-function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => false, liveAt = null) {
+function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => false, liveAt = null, onFrame = () => {}) {
   const wheels = makeStack(stack, outcome, colors, motion.wheels.map(wheel => wheel.from));
   const previous = replaying.get(stack);
   if (previous) previous.cancelled = true;
@@ -154,6 +154,7 @@ function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => fal
       elapsed = replay ? elapsed + (now - (previousFrame ?? now)) * speed
         : Math.max(elapsed, wheelNow() - liveAt);
       previousFrame = now;
+      onFrame(Math.min(elapsed, motion.duration));
       wheels.forEach((wheel, i) => positionWheel(wheel, angleAt(motion.wheels[i], elapsed)));
       if (elapsed < motion.duration) requestAnimationFrame(frame);
       else resolve(true);
@@ -852,7 +853,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
     const waiting = !!run.nextAt && !queued && !run.error && !state.terminal;
     const style = timer.wheel.countdown || 'bar';
     view.countdown.hidden = !waiting;
-    view.progress.hidden = !waiting || style === 'none';
+    view.progress.hidden = (!waiting && !queued) || style === 'none';
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
@@ -863,6 +864,10 @@ export function updateWheels(cards, timer, user, paintProgress) {
         makeStack(view.stack, outcome, config.colors, angles ?? []);
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
       }
+    }
+    if (queued && !run.playing && !view.progress.hidden) {
+      const { motion } = entryMotion(run, state.queue[0]);
+      paintProgress(view.progress, timer, motion.duration, motion.duration, style);
     }
     if (run.nextAt && !queued && !state.terminal) {
       if ((view.shownAt !== run.nextAt || view.shownConfig !== run.config) && !run.playing) {
@@ -896,7 +901,10 @@ export function updateWheels(cards, timer, user, paintProgress) {
     Promise.all(active.map(view => {
       view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
       view.shownAt = null;
-      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused, liveAt);
+      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused, liveAt, elapsed => {
+        const style = timer.wheel.countdown || 'bar';
+        if (!view.progress.hidden) paintProgress(view.progress, timer, motion.duration, motion.duration - elapsed, style);
+      });
     })).then(results => {
       if (run.stored === state && results.some(Boolean)) {
         state.angles = restingAngles(motion);

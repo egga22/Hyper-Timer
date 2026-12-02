@@ -176,6 +176,7 @@ const assert = require('node:assert/strict');
     await reopenedPhone.getByRole('button', { name: 'Resume Wheel playback', exact: true }).waitFor({ timeout: 3000 });
     await resume.click();
     await wheelStatus.getByText('Playing queue · 2 remaining', { exact: true }).waitFor();
+    await bar.waitFor({ state: 'visible' });
     await page.waitForFunction(landed => [...document.querySelectorAll('.card[data-display-style=wheel] .wheel-dial')]
       .some((node, i) => node.transform.baseVal.getItem(0).angle !== landed[i]), landed);
     await pause.click();
