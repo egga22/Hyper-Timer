@@ -93,6 +93,7 @@ test('MCP OAuth advertises its issuer, safely renders consent, and rejects inval
   const page = await authorize();
   assert.equal(page.status, 200);
   assert.match(page.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  assert.equal(page.headers.get('Referrer-Policy'), 'same-origin');
   assert.doesNotMatch(await page.text(), /<script>/);
   assert.equal((await authorize({ redirect_uri: 'https://wrong.example/' })).status, 400);
   const invalid = await authorize({ resource: 'https://wrong.example/mcp' });
