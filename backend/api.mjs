@@ -36,7 +36,7 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
   app.use('*', cors({ origin: origins, allowHeaders: ['Content-Type', 'Authorization', 'If-Match', 'X-Two-Factor-Challenge'],
     exposeHeaders: ['set-auth-token', 'X-Two-Factor-Challenge'], allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
   app.use('*', bodyLimit({ maxSize: 20 * 1024 * 1024, onError: c => c.json({ error: 'Account payload too large' }, 413) }));
-  app.get('/health', c => c.json({ ok: true }));
+  app.get('/health', c => c.json({ ok: true, now: Date.now() }));
   app.use('*', async (c, next) => {
     if (c.req.path === '/health') return next();
     const { rows } = await pool.query('SELECT ready FROM migration_state WHERE id = true');

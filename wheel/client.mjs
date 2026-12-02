@@ -1,6 +1,6 @@
 import { compileForecast, planOutcome } from './model.mjs';
 import { parseWeeklyRules, planFixedSchedule, spinTimes } from './schedule.mjs';
-import { angleAt, planMotion } from './animation.mjs';
+import { angleAt, planMotion, restingAngles, scheduledMotion, wheelRandom } from './animation.mjs?v=2';
 
 const $ = id => document.getElementById(id);
 const COLORS = ['green', 'red', 'yellow'];
@@ -119,7 +119,7 @@ function makeStack(stack, outcome, colors, angles = []) {
 }
 
 const replaying = new WeakMap();
-function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => false) {
+function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => false, liveAt = null) {
   const wheels = makeStack(stack, outcome, colors, motion.wheels.map(wheel => wheel.from));
   const previous = replaying.get(stack);
   if (previous) previous.cancelled = true;
@@ -127,17 +127,20 @@ function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => fal
   replaying.set(stack, playback);
   let previousFrame;
   let elapsed = 0;
+  let replay = liveAt === null;
   const resetFrameClock = () => { previousFrame = undefined; };
   document.addEventListener('visibilitychange', resetFrameClock);
   return new Promise(resolve => {
     function frame(now) {
       if (playback.cancelled || !stack.isConnected) return resolve(false);
       if (isPaused()) {
+        replay = true;
         previousFrame = undefined;
         requestAnimationFrame(frame);
         return;
       }
-      elapsed += (now - (previousFrame ?? now)) * speed;
+      elapsed = replay ? elapsed + (now - (previousFrame ?? now)) * speed
+        : Math.max(elapsed, wheelNow() - liveAt);
       previousFrame = now;
       wheels.forEach((wheel, i) => positionWheel(wheel, angleAt(motion.wheels[i], elapsed)));
       if (elapsed < motion.duration) requestAnimationFrame(frame);
@@ -444,6 +447,26 @@ export function setupEditor() {
 const views = new WeakMap();
 const runs = new Map();
 
+let clockOffset;
+let nextClockCheck = 0;
+let initialClockPending = false;
+
+function wheelNow() {
+  const now = performance.now();
+  if (now >= nextClockCheck && window.HyperTimerCloud?.configured && window.HyperTimerCloud.wheelClock) {
+    nextClockCheck = now + 60_000;
+    initialClockPending = clockOffset === undefined;
+    window.HyperTimerCloud.wheelClock().then(({ now: serverNow }) => {
+      const received = performance.now();
+      if (Number.isFinite(serverNow) && received - now < 2000) {
+        clockOffset = serverNow - (now + received) / 2;
+      }
+    }).catch(() => {}).finally(() => { initialClockPending = false; });
+  }
+  return clockOffset === undefined ? Date.now() : now + clockOffset;
+}
+
+
 function getRun(timer, user) {
   const id = `hyperTimer_wheel_${user}_${profileKey()}_${timer.id}`;
   let run = runs.get(id);
@@ -451,7 +474,7 @@ function getRun(timer, user) {
   if (!run) {
     let stored;
     try { stored = JSON.parse(localStorage.getItem(id)); } catch {}
-    run = { id, stored, retryAt: 0, pending: false };
+    run = { id, timerId: timer.id, stored, retryAt: 0, pending: false };
     runs.set(id, run);
   }
   const original = timer.wheel;
@@ -468,7 +491,7 @@ function getRun(timer, user) {
   if (stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
       stored?.rssUrl !== config.rss?.url || stored?.rssTitle !== config.rss?.title) {
     run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused: stored?.paused === true,
-      angles: stored?.angles, lastAt: config.lastAt, lastEnd: config.lastEnd,
+      lastAt: config.lastAt, lastEnd: config.lastEnd,
       rssUrl: config.rss?.url, rssTitle: config.rss?.title };
   } else if (stored?.terminal === 'expired' && config.cutoff > stored.cutoff) {
     delete stored.terminal;
@@ -478,7 +501,28 @@ function getRun(timer, user) {
   run.source = original;
   run.forecast = compileForecast(config.model);
   run.schedule = { ...config, week: parseWeeklyRules(config.schedule) };
-  run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, run.stored.lastAt, run.stored.lastEnd)).next().value;
+  const state = run.stored;
+  const motionKey = JSON.stringify([config.nextAt, config.model, config.minimums, config.count, config.animation]);
+  if (state.motionKey !== motionKey) {
+    const random = wheelRandom(run.timerId, config.nextAt, 'initial');
+    state.scheduledAngles = Array.from({ length: config.count }, () => random() * 360);
+    // Old runs stored random angles. Reconstruct the scheduled history while
+    // keeping any locally queued replays intact.
+    let lastAt = config.lastAt;
+    let lastEnd = config.lastEnd;
+    for (const at of spinTimes(run.schedule, config.nextAt - 1)) {
+      if (at > state.lastAt) break;
+      const odds = run.forecast.spinOdds(lastAt, lastEnd, at);
+      const confirmed = state.terminal === 'confirmed' && at === state.lastAt && !state.queue.some(entry => entry.confirmed);
+      const { motion } = scheduledMotion(run.timerId, at, odds, config, !!confirmed, state.scheduledAngles);
+      state.scheduledAngles = restingAngles(motion);
+      lastAt = at;
+      lastEnd = at + config.total;
+    }
+    state.motionKey = motionKey;
+    saveRun(run);
+  }
+  run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, state.lastAt, state.lastEnd)).next().value;
   return run;
 }
 
@@ -488,10 +532,12 @@ function saveRun(run) {
 }
 
 async function collectDue(run, now) {
-  if (run.pending || run.stored.terminal || run.retryAt > now ||
+  if (initialClockPending || run.pending || run.stored.terminal || run.retryAt > now ||
       now < Math.min(run.nextAt ?? Infinity, run.config.cutoff)) return;
   const config = run.config;
   run.pending = true;
+  const liveAt = !document.hidden && !run.stored.paused && !run.stored.queue.length &&
+    now < run.nextAt + config.total ? run.nextAt : null;
   try {
     const range = { since: config.startedAt, cutoff: config.cutoff };
     let earliest = run.stored.rssMatchAt ?? null;
@@ -511,7 +557,7 @@ async function collectDue(run, now) {
       const at = run.nextAt;
       const confirmed = earliest !== null && earliest <= at;
       const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, at);
-      state.queue.push({ odds, confirmed, seed: Math.random(), config: spinAppearance(config) });
+      queueSpin(run, at, odds, confirmed, at === liveAt && !document.hidden && !state.paused);
       state.lastAt = at;
       state.lastEnd = at + config.total;
       run.nextAt = spinTimes(run.schedule, at).next().value;
@@ -529,7 +575,7 @@ async function collectDue(run, now) {
         let odds = exact;
         try { planOutcome(odds, config.minimums, config.count, true); }
         catch { odds = state.queue.at(-1)?.odds ?? state.lastOdds ?? run.forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt); }
-        state.queue.push({ odds, confirmed: true, seed: Math.random(), config: spinAppearance(config) });
+        queueSpin(run, at, odds, true, false);
         state.terminal = 'confirmed';
       } else state.terminal = 'expired';
       state.cutoff = config.cutoff;
@@ -537,7 +583,7 @@ async function collectDue(run, now) {
     saveRun(run);
   } catch (error) {
     run.error = error.message;
-    run.retryAt = Date.now() + 15000;
+    run.retryAt = wheelNow() + 15000;
   } finally { run.pending = false; }
 }
 
@@ -545,20 +591,20 @@ function seeded(seed) {
   return () => seed ?? 0;
 }
 
-function wheelAngles(run, count) {
+function queueSpin(run, at, odds, confirmed, live) {
   const state = run.stored;
-  if (state.angles?.length >= count) return state.angles;
-  if (!state.angles) {
-    state.angles = [];
-    if (state.lastEntry) {
-      const { config, odds, confirmed, seed } = state.lastEntry;
-      const outcome = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
-      state.angles = planMotion(outcome, config.animation, [], seeded(seed)).wheels.map(wheel => wheel.to % 360);
-    }
-  }
-  while (state.angles.length < count) state.angles.push(Math.random() * 360);
-  saveRun(run);
-  return state.angles;
+  const config = spinAppearance(run.config);
+  const from = state.scheduledAngles;
+  const { motion } = scheduledMotion(run.timerId, at, odds, config, confirmed, from);
+  state.queue.push({ at, odds, confirmed, config, from, live });
+  state.scheduledAngles = restingAngles(motion);
+}
+
+function entryMotion(run, entry) {
+  const { config, odds, confirmed } = entry;
+  if (entry.from) return scheduledMotion(run.timerId, entry.at, odds, config, confirmed, entry.from);
+  const outcome = planOutcome(odds, config.minimums, config.count, confirmed, seeded(entry.seed));
+  return { outcome, motion: planMotion(outcome, config.animation, run.stored.angles, seeded(entry.seed)) };
 }
 
 function spinAppearance(config) {
@@ -605,11 +651,12 @@ export function attachWheel(card, onContinue) {
 export function toggleWheelPlayback(timer, user) {
   const run = getRun(timer, user);
   run.stored.paused = !run.stored.paused;
+  if (run.stored.paused && run.stored.queue[0]) run.stored.queue[0].live = false;
   saveRun(run);
 }
 
 export function collectWheelResults(timers, user) {
-  const now = Date.now();
+  const now = wheelNow();
   for (const timer of timers) {
     if (timer.style !== 'wheel' || !timer.wheel) continue;
     try { void collectDue(getRun(timer, user), now); }
@@ -629,7 +676,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
     }
     return;
   }
-  const now = Date.now();
+  const now = wheelNow();
   const state = run.stored;
   void collectDue(run, now);
   const active = cards.map(card => views.get(card)).filter(Boolean);
@@ -660,9 +707,10 @@ export function updateWheels(cards, timer, user, paintProgress) {
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
       if (entry) {
-        const { config, odds, confirmed, seed } = entry;
-        const outcome = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
-        makeStack(view.stack, outcome, config.colors, wheelAngles(run, config.count));
+        const { config, odds } = entry;
+        const { outcome } = entryMotion(run, entry);
+        const angles = state.lastEntry ? state.angles ?? state.scheduledAngles : entry.from;
+        makeStack(view.stack, outcome, config.colors, angles ?? []);
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
       }
     }
@@ -670,7 +718,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
       const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
       if (view.shownAt !== run.nextAt && !run.playing) {
         const current = planOutcome(nextOdds, run.config.minimums, run.config.count, false, () => 0);
-        makeStack(view.stack, current, timer.wheel.colors, wheelAngles(run, run.config.count));
+        makeStack(view.stack, current, timer.wheel.colors, state.scheduledAngles);
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(nextOdds.logGreen));
         view.shownAt = run.nextAt;
       }
@@ -681,7 +729,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
         if (!view.progress.hidden) {
           // Keep the reserved time for forecast validation, but start the
           // visible countdown when playback actually hands off.
-          const countdownStart = run.countdownStart ?? state.lastEnd;
+          const countdownStart = state.lastEntry?.finishedAt ?? state.lastEnd;
           paintProgress(view.progress, timer, Math.max(1, run.nextAt - countdownStart), remaining, style);
         }
       }
@@ -690,22 +738,19 @@ export function updateWheels(cards, timer, user, paintProgress) {
   if (run.playing || state.paused || document.hidden || !active.length || !queued) return;
   const entry = state.queue[0];
   const appearance = entry.config;
-  let motion;
   try {
-    const outcome = planOutcome(entry.odds, appearance.minimums, appearance.count, entry.confirmed, seeded(entry.seed));
-    const angles = wheelAngles(run, appearance.count);
-    motion = planMotion(outcome, appearance.animation, angles, seeded(entry.seed));
+    const { outcome, motion } = entryMotion(run, entry);
+    const liveAt = entry.live ? entry.at : null;
     run.playing = true;
-    run.countdownStart = null;
     Promise.all(active.map(view => {
       view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
       view.shownAt = null;
-      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused || document.hidden);
+      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused, liveAt);
     })).then(results => {
       if (run.stored === state && results.some(Boolean)) {
-        motion.wheels.forEach((wheel, i) => { angles[i] = wheel.to % 360; });
+        state.angles = restingAngles(motion);
         state.queue.shift();
-        if (!state.queue.length && !entry.confirmed) run.countdownStart = Date.now();
+        entry.finishedAt = entry.live ? liveAt + motion.duration : wheelNow();
         state.lastOdds = entry.odds;
         state.lastEntry = entry;
         saveRun(run);
