@@ -92,7 +92,10 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
-          if (body.label === 'Paused_countdown') return route.fulfill({ json: { earliest: null }, headers });
+          if (body.label === 'Paused_countdown') {
+            await new Promise(resolve => setTimeout(resolve, 600));
+            return route.fulfill({ json: { earliest: null }, headers });
+          }
           matcherCalls.push(body);
           if (route.request().frame().page() !== page) await new Promise(resolve => setTimeout(resolve, 350));
           const { nextAt, interval } = timers[0].wheel;
