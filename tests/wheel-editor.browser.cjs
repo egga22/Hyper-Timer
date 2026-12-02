@@ -114,6 +114,7 @@ const assert = require('node:assert/strict');
     await page.locator('#saveBtn').click();
     await page.locator('.card[data-display-style="wheel"] svg').first().waitFor();
     const countdown = page.locator('.card[data-display-style="wheel"] .wheel-countdown');
+    await countdown.getByText(/^Next spin in /).waitFor();
     assert.match(await countdown.textContent(), /^Next spin in \d+:\d+:\d+$/);
     const bar = page.locator('.card[data-display-style="wheel"] .wheel-progress');
     assert.equal((await bar.boundingBox()).height, 16);
