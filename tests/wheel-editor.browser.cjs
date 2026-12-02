@@ -368,11 +368,13 @@ const assert = require('node:assert/strict');
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Standard'));
     await page.locator('#tplBtn').click();
-    assert.equal(await wheelTemplate.getByRole('button', { name: 'Use', exact: true }).isDisabled(), true);
-    assert.equal(await wheelTemplate.getByRole('button', { name: 'Edit', exact: true }).isDisabled(), true);
+    assert.equal(await wheelTemplate.getByRole('button', { name: 'Use', exact: true }).isDisabled(), false);
+    assert.equal(await wheelTemplate.getByRole('button', { name: 'Edit', exact: true }).isDisabled(), false);
     await page.locator('#templateClose').click();
     await page.locator('#addBtn').click();
-    assert.equal(await page.locator('#f_style option[value="wheel"]').isDisabled(), true);
+    await page.locator('#f_mode').selectOption('chance');
+    await page.locator('#wheelRssUrl').waitFor();
+    assert.equal(await page.locator('#wheelTriggerType option[value="gmail"]').isDisabled(), true);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }

@@ -1,5 +1,5 @@
 import { addTimerMcp } from './timer-mcp.mjs';
-import { addWheelGmail, isWheelRole } from './wheel-gmail.mjs';
+import { addWheelGmail } from './wheel-gmail.mjs';
 import { addWheelRss } from './wheel-rss.mjs';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -116,8 +116,8 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     if (!session) return c.json({ error: 'Please log in' }, 401);
     const userId = session.user.id;
     const { rows: accounts } = await pool.query(
-      "SELECT role_original, payload->'wheelPlayback' AS playback FROM timer_accounts WHERE user_id = $1", [userId]);
-    if (!isWheelRole(accounts[0]?.role_original)) return c.json({ error: 'Wheel access required' }, 403);
+      "SELECT payload->'wheelPlayback' AS playback FROM timer_accounts WHERE user_id = $1", [userId]);
+    if (!accounts[0]) return c.json({ error: 'Cloud timer board not found' }, 404);
     if (c.req.method === 'GET') return c.json({ playback: accounts[0].playback ?? {} });
 
     const body = await c.req.json().catch(() => null);
@@ -134,7 +134,7 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     if (!rows.length) return c.json({ error: 'Wheel timer not found' }, 404);
     return c.json({ paused: body.paused });
   });
-  addWheelRss(app, { pool, auth });
+  addWheelRss(app, { auth });
   addWheelGmail(app, { pool, auth, origins });
   if (mcp) addTimerMcp(app, { pool, auth, ...mcp });
   app.onError((_error, c) => c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));

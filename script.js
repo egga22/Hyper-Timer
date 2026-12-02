@@ -592,9 +592,9 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=16");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=17");
   function canUseWheel() {
-    return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
+    return !!currentUser;
   }
 
   async function prepareWheelEditor(timer) {
@@ -607,7 +607,8 @@
     });
     await wheelLoading;
     if (editor.open && f.style.value === "wheel" && canUseWheel()) {
-      wheelEditor.open(timer, currentUser.id, editId ? null : editorSourceTemplate?.wheel, editingTemplate);
+      wheelEditor.open(timer, currentUser.id, editId ? null : editorSourceTemplate?.wheel, editingTemplate,
+        SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase()));
     }
   }
 

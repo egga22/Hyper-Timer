@@ -442,7 +442,7 @@ export function setupEditor() {
     previewWedges();
   }
   return {
-    open(timer, userId, template, editingTemplate) {
+    open(timer, userId, template, editingTemplate, gmailAllowed) {
       editing = timer;
       owner = userId;
       isTemplateEditor = editingTemplate;
@@ -469,7 +469,9 @@ export function setupEditor() {
       field('Label').replaceChildren();
       field('TemplateLabelNote').hidden = !template;
       ++labelLoad;
-      field('TriggerType').value = settings?.rss ? 'rss' : 'gmail';
+      const gmail = field('TriggerType').querySelector('[value=gmail]');
+      gmail.disabled = gmail.hidden = !gmailAllowed;
+      field('TriggerType').value = settings?.rss || !gmailAllowed ? 'rss' : 'gmail';
       field('RssUrl').value = settings?.rss?.url || '';
       field('RssTitle').value = settings?.rss?.title || '';
       field('RssSources').value = (settings?.rss?.sources || []).join('\n');

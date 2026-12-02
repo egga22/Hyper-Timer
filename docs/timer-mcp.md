@@ -16,7 +16,7 @@ Provide dates with `Z` or an explicit UTC offset. Updates require the revision f
 
 ## Updating a Wheel forecast from new evidence
 
-Wheel tools are available to Owner and Beta Tester accounts.
+Wheel tools are available to signed-in accounts. Gmail confirmation requires Owner or Beta Tester access. RSS confirmation is available to all signed-in accounts.
 
 1. Set up the Wheel timer and its Gmail or RSS confirmation source in Hyper-Timer.
 2. Give an agent the timer ID and the evidence it should use. It can read the existing model, revise the estimated conditional arrival rates using the [Wheel forecast format](wheel-forecast.md), and call `update_wheel_forecast` with the new model and current revision.

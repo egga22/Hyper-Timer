@@ -37,13 +37,11 @@ test('feed fetches only allow routable address families', () => {
   for (const address of ['8.8.8.8', '2606:4700:4700::1111']) assert.equal(isPublicFeedAddress(address), true, address);
 });
 
-test('feed routes require a Wheel role, validate URLs, and share recent snapshots', async () => {
+test('feed routes require sign-in, validate URLs, and share recent snapshots', async () => {
   const app = new Hono();
-  let role = 'Standard';
   let loggedIn = false;
   let reads = 0;
   addWheelRss(app, {
-    pool: { query: async () => ({ rows: [{ role_original: role }] }) },
     auth: { api: { getSession: async () => loggedIn ? { user: { id: 'test' } } : null } },
     readFeed: async () => { reads++; return entries; }
   });
@@ -53,8 +51,6 @@ test('feed routes require a Wheel role, validate URLs, and share recent snapshot
   });
   assert.equal((await call('test')).status, 401);
   loggedIn = true;
-  assert.equal((await call('test')).status, 403);
-  role = 'Owner';
   assert.equal((await call('test', { ...body, url: 'https://127.0.0.1/rss' })).status, 400);
   assert.equal(reads, 0);
   const { baseline } = await (await call('validate')).json();

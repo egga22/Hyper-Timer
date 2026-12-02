@@ -78,8 +78,8 @@ test('Wheel playback is scoped to the signed-in account and cannot be patched wi
   const pool = { query: async (sql, args) => {
     queries.push({ sql, args });
     if (sql.startsWith('SELECT ready')) return { rows: [{ ready: true }] };
-    if (sql.startsWith('SELECT role_original')) {
-      return { rows: [{ role_original: args[0] === 'a' ? 'Beta Tester' : 'Standard', playback: { wheel: true } }] };
+    if (sql.startsWith("SELECT payload->'wheelPlayback'")) {
+      return { rows: [{ playback: args[0] === 'a' ? { wheel: true } : {} }] };
     }
     return { rows: args[0] === 'a' && args[1] === 'wheel' ? [{ user_id: 'a' }] : [] };
   } };
@@ -90,7 +90,7 @@ test('Wheel playback is scoped to the signed-in account and cannot be patched wi
   const app = createApp({ pool, auth, origins: ['https://timer.example'] });
   const url = '/api/wheel/playback';
   assert.equal((await app.request(url)).status, 401);
-  assert.equal((await app.request(url, { headers: { Authorization: 'Bearer b' } })).status, 403);
+  assert.deepEqual(await (await app.request(url, { headers: { Authorization: 'Bearer b' } })).json(), { playback: {} });
   assert.deepEqual(await (await app.request(url, { headers: { Authorization: 'Bearer a' } })).json(),
     { playback: { wheel: true } });
   const write = (id, paused) => app.request(url, {
