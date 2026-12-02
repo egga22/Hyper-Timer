@@ -53,19 +53,27 @@ async function connectGmail() {
   }
 }
 
-function makeStack(stack, outcome, colors) {
+function positionWheel({ dial, label }, angle) {
+  const rotation = angle % 360;
+  dial.setAttribute('transform', `rotate(${rotation})`);
+  // Follow the wedge around the dial while keeping the letters upright.
+  label.setAttribute('transform', `rotate(${-rotation})`);
+}
+
+function makeStack(stack, outcome, colors, angles = []) {
   const count = outcome.wheels.length;
   const columns = Math.min(count, 4);
   stack.style.setProperty('--wheel-columns', columns);
   stack.style.setProperty('--wheel-rows', Math.ceil(count / columns));
   const fraction = outcome.rareFraction;
   const angle = fraction * Math.PI * 2;
-  return stack.replaceChildren(...outcome.wheels.map(wheel => {
+  const wheels = outcome.wheels.map((wheel, index) => {
     const icon = svg('svg');
     icon.setAttribute('viewBox', '-52 -58 104 110');
     icon.setAttribute('aria-label', `${percent(1 - fraction)} ${wheel.commonColor}; ${percent(fraction)} ${wheel.rareColor}`);
     icon.setAttribute('role', 'img');
     const dial = svg('g');
+    dial.classList.add('wheel-dial');
     const circle = svg('circle');
     circle.setAttribute('r', '47');
     circle.setAttribute('fill', colors[wheel.commonColor]);
@@ -73,46 +81,50 @@ function makeStack(stack, outcome, colors) {
     wedge.setAttribute('d', `M 0 0 L 0 -47 A 47 47 0 ${fraction > .5 ? 1 : 0} 1 ${47 * Math.sin(angle)} ${-47 * Math.cos(angle)} Z`);
     wedge.setAttribute('fill', colors[wheel.rareColor]);
     dial.append(circle, wedge);
-    const primary = svg('text');
-    const complement = svg('text');
     const largeIsRare = fraction > .5;
     const smaller = Math.min(fraction, 1 - fraction);
     const middle = largeIsRare ? angle / 2 : (Math.PI * 2 + angle) / 2;
-    const x = 23 * Math.sin(middle);
-    const y = -23 * Math.cos(middle);
-    for (const [node, lineY, size, label] of [
-      [primary, y + 2, 12, percent(1 - smaller)],
-      [complement, y + 11, 6, `(100% − ${percent(smaller)})`]
+    const labelAnchor = svg('g');
+    labelAnchor.setAttribute('transform', `translate(${20 * Math.sin(middle)} ${-20 * Math.cos(middle)})`);
+    const label = svg('g');
+    label.classList.add('wheel-label');
+    for (const [lineY, size, text] of [
+      [2, 10, percent(1 - smaller)],
+      [10, 5, `(100% − ${percent(smaller)})`]
     ]) {
-      node.setAttribute('x', x);
+      const node = svg('text');
       node.setAttribute('y', lineY);
       node.setAttribute('text-anchor', 'middle');
       node.setAttribute('font-size', size);
       node.setAttribute('font-weight', '700');
       node.setAttribute('fill', 'white');
       node.setAttribute('stroke', '#111218');
-      node.setAttribute('stroke-width', '1.6');
+      node.setAttribute('stroke-width', '1.2');
       node.setAttribute('paint-order', 'stroke');
-      node.textContent = label;
+      node.textContent = text;
+      label.append(node);
     }
-    dial.append(primary, complement);
+    labelAnchor.append(label);
+    dial.append(labelAnchor);
     const pointer = svg('path');
     pointer.setAttribute('d', 'M -5 -55 L 5 -55 L 0 -43 Z');
     pointer.setAttribute('fill', '#fff');
     icon.append(dial, pointer);
-    return icon;
-  }));
+    const rendered = { icon, dial, label };
+    positionWheel(rendered, angles[index] ?? 0);
+    return rendered;
+  });
+  stack.replaceChildren(...wheels.map(wheel => wheel.icon));
+  return wheels;
 }
 
 const replaying = new WeakMap();
 function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => false) {
-  makeStack(stack, outcome, colors);
+  const wheels = makeStack(stack, outcome, colors, motion.wheels.map(wheel => wheel.from));
   const previous = replaying.get(stack);
   if (previous) previous.cancelled = true;
   const playback = { cancelled: false };
   replaying.set(stack, playback);
-  const dials = [...stack.children].map(icon => icon.firstElementChild);
-  dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${motion.wheels[i].from})`));
   let previousFrame;
   let elapsed = 0;
   const resetFrameClock = () => { previousFrame = undefined; };
@@ -127,7 +139,7 @@ function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => fal
       }
       elapsed += (now - (previousFrame ?? now)) * speed;
       previousFrame = now;
-      dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${angleAt(motion.wheels[i], elapsed)})`));
+      wheels.forEach((wheel, i) => positionWheel(wheel, angleAt(motion.wheels[i], elapsed)));
       if (elapsed < motion.duration) requestAnimationFrame(frame);
       else resolve(true);
     }
@@ -356,7 +368,8 @@ function getRun(timer, user) {
   }
   const stored = run.stored;
   if (stored?.startedAt !== config.startedAt || stored?.label !== config.label) {
-    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused: stored?.paused === true, lastAt: config.lastAt, lastEnd: config.lastEnd };
+    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused: stored?.paused === true,
+      angles: stored?.angles, lastAt: config.lastAt, lastEnd: config.lastEnd };
   } else if (stored?.terminal === 'expired' && config.cutoff > stored.cutoff) {
     delete stored.terminal;
     delete stored.finalQueued;
@@ -423,6 +436,22 @@ async function collectDue(run, now) {
 
 function seeded(seed) {
   return () => seed ?? 0;
+}
+
+function wheelAngles(run, count) {
+  const state = run.stored;
+  if (state.angles?.length >= count) return state.angles;
+  if (!state.angles) {
+    state.angles = [];
+    if (state.lastEntry) {
+      const { config, odds, confirmed, seed } = state.lastEntry;
+      const outcome = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
+      state.angles = planMotion(outcome, config.animation, [], seeded(seed)).wheels.map(wheel => wheel.to % 360);
+    }
+  }
+  while (state.angles.length < count) state.angles.push(Math.random() * 360);
+  saveRun(run);
+  return state.angles;
 }
 
 function spinAppearance(config) {
@@ -519,21 +548,20 @@ export function updateWheels(cards, timer, user, paintProgress) {
     view.countdown.hidden = !waiting;
     view.progress.hidden = !waiting || style === 'none';
     view.progress.dataset.style = style;
-    if (!view.stack.childElementCount && state.lastEntry && !state.queue.length) {
-      const { config, odds, confirmed, seed } = state.lastEntry;
-      const last = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
-      const motion = planMotion(last, config.animation, [], seeded(seed));
-      makeStack(view.stack, last, config.colors);
-      [...view.stack.children].forEach((icon, index) => {
-        icon.firstElementChild.setAttribute('transform', `rotate(${motion.wheels[index].to % 360})`);
-      });
-      view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
+    if (!view.stack.childElementCount && !run.playing && !waiting) {
+      const entry = state.lastEntry ?? state.queue[0];
+      if (entry) {
+        const { config, odds, confirmed, seed } = entry;
+        const outcome = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
+        makeStack(view.stack, outcome, config.colors, wheelAngles(run, config.count));
+        view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
+      }
     }
     if (run.nextAt && !state.queue.length && !state.terminal) {
       const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
       if (view.shownAt !== run.nextAt && !run.playing) {
         const current = planOutcome(nextOdds, run.config.minimums, run.config.count, false, () => 0);
-        makeStack(view.stack, current, timer.wheel.colors);
+        makeStack(view.stack, current, timer.wheel.colors, wheelAngles(run, run.config.count));
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(nextOdds.logGreen));
         view.shownAt = run.nextAt;
       }
@@ -556,7 +584,8 @@ export function updateWheels(cards, timer, user, paintProgress) {
   let motion;
   try {
     const outcome = planOutcome(entry.odds, appearance.minimums, appearance.count, entry.confirmed, seeded(entry.seed));
-    motion = planMotion(outcome, appearance.animation, run.angles, seeded(entry.seed));
+    const angles = wheelAngles(run, appearance.count);
+    motion = planMotion(outcome, appearance.animation, angles, seeded(entry.seed));
     run.playing = true;
     run.countdownStart = null;
     Promise.all(active.map(view => {
@@ -565,7 +594,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
       return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused || document.hidden);
     })).then(results => {
       if (run.stored === state && results.some(Boolean)) {
-        run.angles = motion.wheels.map(wheel => wheel.to % 360);
+        motion.wheels.forEach((wheel, i) => { angles[i] = wheel.to % 360; });
         state.queue.shift();
         if (!state.queue.length && !entry.confirmed) run.countdownStart = Date.now();
         state.lastOdds = entry.odds;

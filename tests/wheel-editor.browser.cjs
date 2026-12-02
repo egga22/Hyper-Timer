@@ -42,7 +42,8 @@ const assert = require('node:assert/strict');
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
           matcherCalls.push(body);
-          return route.fulfill({ json: { earliest: timers[0].wheel.nextAt + 1 }, headers });
+          const { nextAt, interval } = timers[0].wheel;
+          return route.fulfill({ json: { earliest: nextAt + interval + 1 }, headers });
         }
       }
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -63,14 +64,15 @@ const assert = require('node:assert/strict');
     assert.deepEqual(wheelStyles, ['bar', 'ring', 'pie', 'multibar', 'letters', 'color', 'pro', 'none']);
     const letterStyles = await page.locator('#f_lettersSubanimation option').evaluateAll(options => options.map(option => option.value));
     assert.deepEqual(letterStyles, ['bar', 'ring', 'pie', 'multibar', 'color', 'pro', 'none']);
-    await page.locator('#wheelInterval').fill('2');
+    await page.locator('#wheelInterval').fill('3');
     await page.locator('#wheelForecast').fill(JSON.stringify({
-      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 300
+      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 30
     }));
     await page.locator('#wheelDuration').evaluate(input => {
       input.closest('details').open = true;
       input.value = '1';
     });
+    await page.locator('#wheelDurationMode').selectOption('total');
     await page.locator('#wheelValidate').click();
     await page.waitForFunction(() => document.querySelector('#wheelEditorStatus').textContent.includes('First spin'));
     await page.locator('#saveBtn').click();
@@ -82,7 +84,26 @@ const assert = require('node:assert/strict');
     assert.ok(await bar.evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0));
     const pause = page.getByRole('button', { name: 'Pause Wheel playback', exact: true });
     const resume = page.getByRole('button', { name: 'Resume Wheel playback', exact: true });
-    const dial = page.locator('.card[data-display-style=wheel] .wheel-stack g[transform]');
+    const dials = page.locator('.card[data-display-style=wheel] .wheel-dial');
+    const angles = () => dials.evaluateAll(nodes => nodes.map(node => node.transform.baseVal.getItem(0).angle));
+    const initial = await angles();
+    assert.equal(new Set(initial).size, 2);
+    const upright = page.locator('.card[data-display-style=wheel] .wheel-label');
+    assert.ok(await upright.evaluateAll(labels => labels.every(label => {
+      const matrix = label.getCTM();
+      return matrix.a > 0 && Math.abs(matrix.b) < 1e-8 && Math.abs(matrix.c) < 1e-8;
+    })));
+
+    await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === false);
+    await countdown.waitFor();
+    const landed = await angles();
+    assert.notDeepEqual(landed, initial);
+    const saved = await page.evaluate(() => window.readWheelRun().angles);
+    assert.ok(landed.every((angle, i) => Math.abs(angle - saved[i]) < 1e-4));
+    await page.reload();
+    await countdown.waitFor();
+    assert.deepEqual(await angles(), landed);
+
     await pause.click();
     await page.evaluate(() => {
       Object.defineProperty(document, 'hidden', { value: true });
@@ -91,18 +112,19 @@ const assert = require('node:assert/strict');
     });
     await page.waitForFunction(() => window.readWheelRun()?.queue.length === 2);
     assert.deepEqual(await page.evaluate(() => window.readWheelRun().queue.map(entry => entry.confirmed)), [false, true]);
-    assert.equal(await dial.count(), 0);
+    assert.deepEqual(await angles(), landed);
 
     await page.reload();
     await resume.waitFor();
-    assert.equal(await dial.count(), 0);
+    assert.deepEqual(await angles(), landed);
     await resume.click();
-    await dial.waitFor();
+    await page.waitForFunction(landed => [...document.querySelectorAll('.card[data-display-style=wheel] .wheel-dial')]
+      .some((node, i) => node.transform.baseVal.getItem(0).angle !== landed[i]), landed);
     await pause.click();
     await resume.waitFor();
-    const frozen = await dial.getAttribute('transform');
+    const frozen = await angles();
     await page.waitForTimeout(1100);
-    assert.equal(await dial.getAttribute('transform'), frozen);
+    assert.deepEqual(await angles(), frozen);
     assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
 
     await resume.click();
@@ -110,7 +132,7 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
-    assert.equal(timers[0].wheel.count, 1);
+    assert.equal(timers[0].wheel.count, 2);
     assert.deepEqual(errors, []);
     role = 'Standard';
     await page.reload();
@@ -118,6 +140,6 @@ const assert = require('node:assert/strict');
     await page.locator('#addBtn').click();
     assert.equal(await page.locator('#f_style option[value="wheel"]').isDisabled(), true);
     assert.deepEqual(errors, []);
-    console.log('PASS Wheel editor, countdown, background queue, pause, chronological replay and role gating with mocked Gmail.');
+    console.log('PASS Wheel editor, continuous positions, upright labels, pause, background queue, replay and role gating with mocked Gmail.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
