@@ -4716,14 +4716,18 @@
     // The displayed percentage rounds up at the half-point.
     const threshold = displayed === 100 ? total : total * ((next - 0.5) / 100);
     const wait = Math.max(0, remaining - total + threshold);
+    const destination = displayed === 100 ? "until complete" : `to ${next}%`;
+    return `${t.paused ? "Paused · " : ""}${formatCountdown(wait)} ${destination}`;
+  }
+
+  function formatCountdown(wait) {
     const time = splitTime(Math.ceil(wait / 1000) * 1000);
     const parts = [];
     if (time.d) parts.push(`${time.d}d`);
     if (time.h) parts.push(`${time.h}h`);
     if (time.m) parts.push(`${time.m}m`);
     if (time.s || !parts.length) parts.push(`${time.s}s`);
-    const destination = displayed === 100 ? "until complete" : `to ${next}%`;
-    return `${t.paused ? "Paused · " : ""}${parts.join(" ")} ${destination}`;
+    return parts.join(" ");
   }
 
   function drawVisual(cvs,t){
@@ -4902,6 +4906,8 @@
 
     if (showSubanimation){
       const intoFrame = elapsed % frameMs;
+      const waitUntilStart = Math.max(0, rem - total);
+      const waitUntilNextLetter = Math.min(rem, waitUntilStart + frameMs - intoFrame);
       const settings = subanimationAppearance(t, {
         ring_thickness: Math.min(5, t.ring_thickness || 5), mb_bars: t.mb_bars, mb_ticks: t.mb_ticks,
         ...t.lettersSubanimationSettings
@@ -4911,7 +4917,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       ctx.fillStyle = "#e8e9ee";
-      ctx.fillText(`Next letter in ${Math.ceil(Math.min(rem, frameMs - intoFrame) / 1000)}s`, w / 2, subanimationTop + captionSize);
+      ctx.fillText(`Next letter in ${formatCountdown(waitUntilNextLetter)}`, w / 2, subanimationTop + captionSize);
     }
   }
 
