@@ -4,9 +4,10 @@
   const base = (window.HYPER_TIMER_API_URL || '').replace(/\/$/, '');
   let revision = null;
   let writes = Promise.resolve();
-  async function request(path, { method = 'GET', body, headers = {} } = {}) {
+  let factorChallenge;
+  async function request(path, { method = 'GET', body, headers = {}, anonymous = false } = {}) {
     if (!base) throw new Error('Cloud migration has not been activated. Local timers remain available.');
-    const token = localStorage.getItem(TOKEN_KEY);
+    const token = anonymous ? null : localStorage.getItem(TOKEN_KEY);
     const response = await fetch(base + path, {
       method, credentials: 'omit', cache: 'no-store',
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
@@ -14,13 +15,16 @@
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      if (response.status === 401) { localStorage.removeItem(TOKEN_KEY); revision = null; }
+      if (response.status === 401 && !anonymous) { localStorage.removeItem(TOKEN_KEY); revision = null; }
       const error = new Error(data.error?.message || data.error || data.message || 'Cloud request failed');
       error.status = response.status;
       throw error;
     }
     const newToken = response.headers.get('set-auth-token');
-    if (newToken) localStorage.setItem(TOKEN_KEY, newToken);
+    if (data?.twoFactorRedirect) {
+      factorChallenge = response.headers.get('X-Two-Factor-Challenge');
+      if (!factorChallenge) throw new Error('Could not start two-factor sign-in. Try again.');
+    } else if (newToken) localStorage.setItem(TOKEN_KEY, newToken);
     return data;
   }
   const cloud = {
@@ -28,9 +32,25 @@
     wheel: (path, body) => request('/api/wheel/' + path, body ? { method: 'POST', body } : {}),
     hasSession: () => !!localStorage.getItem(TOKEN_KEY),
     async login(email, password) {
-      await request('/auth/sign-in/email', { method: 'POST', body: { email, password } });
+      factorChallenge = null;
+      const result = await request('/auth/sign-in/email', { method: 'POST', body: { email, password }, anonymous: true });
+      if (result.twoFactorRedirect) return result;
       return cloud.account();
     },
+    async finishLogin(code, backup) {
+      if (!factorChallenge) throw new Error('Start sign-in again.');
+      await request('/auth/two-factor/' + (backup ? 'verify-backup-code' : 'verify-totp'), {
+        method: 'POST', body: { code }, headers: { 'X-Two-Factor-Challenge': factorChallenge }, anonymous: true
+      });
+      factorChallenge = null;
+      return cloud.account();
+    },
+    cancelFactor: () => { factorChallenge = null; },
+    authSession: () => request('/auth/get-session'),
+    factor: (action, body) => request('/auth/two-factor/' + action, { method: 'POST', body }),
+    requestPasswordReset: email => request('/auth/request-password-reset', { method: 'POST', body: { email }, anonymous: true }),
+    resetPassword: (token, newPassword) =>
+      request('/auth/reset-password', { method: 'POST', body: { token, newPassword }, anonymous: true }),
     signup: (email, password) => request('/auth/sign-up/email', { method: 'POST', body: { name: email, email, password } }),
     async account() { const data = await request('/account'); revision = data.revision; return data; },
     patch(body) {

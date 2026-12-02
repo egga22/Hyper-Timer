@@ -3554,6 +3554,14 @@
 
     $("#auth_email").value = '';
     $("#auth_password").value = '';
+    $("#authFactor").classList.add("invisible");
+    $("#authFactorCode").value = "";
+    $("#authUseBackup").checked = false;
+    $("#authStatus").textContent = "";
+    $("#auth_email").disabled = $("#auth_password").disabled = false;
+    $("#authForgot").hidden = isSignUpMode;
+    switchLink.hidden = false;
+    cloud?.cancelFactor?.();
 
     if (isSignUpMode) {
       if (title) title.textContent = "Sign Up";
@@ -3581,8 +3589,9 @@
     const password = $("#auth_password").value;
     const isSignUpMode = $("#authTitle").textContent === "Sign Up";
     const submitBtn = $("#authSubmitBtn");
+    const factorPending = !$("#authFactor").classList.contains("invisible");
 
-    if (!email || !password) {
+    if (!factorPending && (!email || !password)) {
       alert("Email and password are required.");
       return;
     }
@@ -3591,18 +3600,20 @@
     submitBtn.textContent = "Working...";
 
     try {
-      if (isSignUpMode) {
+      if (factorPending) {
+        await finishAccountLogin(await cloud.finishLogin($("#authFactorCode").value.trim(), $("#authUseBackup").checked));
+      } else if (isSignUpMode) {
         await handleSignUp(email, password);
       } else {
         await handleLogin(email, password);
       }
     } catch (error) {
-        console.error("Auth error:", error);
-        alert(error.message || "An error occurred. Please try again.");
+      $("#authStatus").textContent = error.message || "Could not sign in. Try again.";
     } finally {
         submitBtn.disabled = false;
         const currentModeIsSignUp = $("#authTitle").textContent === "Sign Up";
-        submitBtn.textContent = currentModeIsSignUp ? "Create Account" : "Log In";
+        submitBtn.textContent = !$("#authFactor").classList.contains("invisible")
+          ? "Verify code" : currentModeIsSignUp ? "Create Account" : "Log In";
     }
   }
 
@@ -3634,6 +3645,20 @@
 
   async function handleLogin(email, password) {
     const user = await cloud.login(email, password);
+    if (user.twoFactorRedirect) {
+      if (!authDialog.open) { cloud.cancelFactor(); return; }
+      $("#auth_password").value = "";
+      $("#auth_email").disabled = $("#auth_password").disabled = true;
+      $("#authForgot").hidden = $("#authModeSwitch").hidden = true;
+      $("#authFactor").classList.remove("invisible");
+      $("#authStatus").textContent = "Enter a code from your authenticator app, or use a backup code.";
+      $("#authFactorCode").focus();
+      return;
+    }
+    await finishAccountLogin(user);
+  }
+
+  async function finishAccountLogin(user) {
     verifiedTimerBoard = false;
     timerSyncEpoch++;
     currentUser = { id: user._id, email: user.email, role: extractRoleFromRecord(user) };
@@ -3650,6 +3675,124 @@
     await syncTimers();
     refreshSmartTimers();
   }
+
+  const recoveryDialog = $("#passwordResetDialog");
+  let resetToken = new URLSearchParams(location.hash.slice(1)).get("resetPassword");
+  if (resetToken) {
+    history.replaceState(null, "", location.pathname + location.search);
+    openRecovery();
+  }
+  function openRecovery(email = "") {
+    $("#recoveryEmail").value = email;
+    $("#recoveryPassword").value = "";
+    $("#recoveryEmail").closest(".field").classList.toggle("invisible", !!resetToken);
+    $("#recoveryPassword").closest(".field").classList.toggle("invisible", !resetToken);
+    $("#recoverySubmit").textContent = resetToken ? "Save new password" : "Send reset link";
+    $("#recoveryStatus").textContent = "";
+    recoveryDialog.showModal();
+  }
+  $("#authForgot").addEventListener("click", () => {
+    const email = $("#auth_email").value;
+    closeAuthDialog();
+    openRecovery(email);
+  });
+  recoveryDialog.addEventListener("close", () => {
+    resetToken = null;
+    $("#recoveryPassword").value = "";
+  });
+  $("#passwordResetForm").addEventListener("submit", async event => {
+    if (event.submitter?.value === "cancel") return;
+    event.preventDefault();
+    const button = $("#recoverySubmit");
+    const status = $("#recoveryStatus");
+    const email = $("#recoveryEmail").value.trim();
+    const password = $("#recoveryPassword").value;
+    if (resetToken ? password.length < 8 : !email || !$("#recoveryEmail").validity.valid) {
+      status.textContent = resetToken ? "Use at least eight characters." : "Enter the email address on your account.";
+      return;
+    }
+    button.disabled = true;
+    try {
+      if (resetToken) {
+        await cloud.resetPassword(resetToken, password);
+        recoveryDialog.close();
+        openAuthDialog();
+        $("#authStatus").textContent = "Password changed. Sign in with your new password.";
+      } else {
+        await cloud.requestPasswordReset(email);
+        status.textContent = "If this email is attached to an account, check your inbox for a reset link.";
+      }
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+
+  const factorSection = $("#settingsFactorSection");
+  const factorStatus = $("#settingsFactorStatus");
+  const factorToggle = $("#settingsFactorToggle");
+  let factorEnabled = false;
+  function clearFactorSetup() {
+    $("#settingsFactorPassword").value = $("#settingsFactorCode").value = $("#settingsFactorKey").value = "";
+    $("#settingsFactorCodes").textContent = "";
+    $("#settingsFactorSetup").hidden = $("#settingsFactorBackup").hidden = true;
+  }
+  factorSection.addEventListener("toggle", async () => {
+    clearFactorSetup();
+    const controls = $("#settingsFactorControls");
+    controls.hidden = true;
+    if (!factorSection.open) return;
+    factorStatus.textContent = "Checking two-factor settings…";
+    try {
+      const session = await cloud.authSession();
+      if (!session?.user) throw new Error("Sign in to manage two-factor authentication.");
+      if (!factorSection.open) return;
+      if (typeof session.user.twoFactorEnabled !== "boolean") throw new Error("Two-factor authentication is unavailable.");
+      factorEnabled = session.user.twoFactorEnabled;
+      factorToggle.textContent = factorEnabled ? "Turn off two-factor authentication" : "Set up authenticator";
+      factorStatus.textContent = factorEnabled ? "Authenticator is enabled." : "Authenticator is off.";
+      controls.hidden = false;
+    } catch (error) { factorStatus.textContent = error.message; }
+  });
+  settingsDialog.addEventListener("close", () => {
+    factorSection.open = false;
+    clearFactorSetup();
+  });
+  factorToggle.addEventListener("click", async () => {
+    const input = $("#settingsFactorPassword");
+    if (!input.value) { factorStatus.textContent = "Enter your current password."; return; }
+    factorToggle.disabled = true;
+    try {
+      const data = await cloud.factor(factorEnabled ? "disable" : "enable", { password: input.value });
+      clearFactorSetup();
+      if (!factorSection.open) return;
+      if (factorEnabled) {
+        factorEnabled = false;
+        factorToggle.textContent = "Set up authenticator";
+        factorStatus.textContent = "Authenticator is off.";
+      } else {
+        $("#settingsFactorKey").value = new URL(data.totpURI).searchParams.get("secret");
+        $("#settingsFactorCodes").textContent = data.backupCodes.join("\n");
+        $("#settingsFactorSetup").hidden = false;
+        factorStatus.textContent = "Verify an authenticator code to finish setup.";
+      }
+    } catch (error) { factorStatus.textContent = error.message; }
+    finally { factorToggle.disabled = false; }
+  });
+  $("#settingsFactorVerify").addEventListener("click", async event => {
+    const input = $("#settingsFactorCode");
+    if (!/^\d{6}$/.test(input.value)) { factorStatus.textContent = "Enter a six-digit code."; return; }
+    event.currentTarget.disabled = true;
+    const button = event.currentTarget;
+    try {
+      await cloud.factor("verify-totp", { code: input.value });
+      factorEnabled = true;
+      input.value = $("#settingsFactorKey").value = "";
+      $("#settingsFactorSetup").hidden = true;
+      $("#settingsFactorBackup").hidden = !factorSection.open;
+      factorToggle.textContent = "Turn off two-factor authentication";
+      factorStatus.textContent = "Authenticator is enabled.";
+    } catch (error) { factorStatus.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
 
   async function handleLogout() {
     if (confirm("Are you sure you want to log out? Your timers will remain on this device but will no longer sync.")) {

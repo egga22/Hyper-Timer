@@ -5,15 +5,24 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{})});
  try {
   const page=await browser.newPage({serviceWorkers:'block'}); const errors=[],requests=[];
+  let requireFactor = false;
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url());
    if(url.hostname==='api.test' || (process.env.REAL_API_URL && url.hostname === new URL(process.env.REAL_API_URL).hostname)) {
     requests.push({path:url.pathname,body:route.request().postDataJSON()});
     if(process.env.REAL_API_URL) return route.continue();
-    const cors={'access-control-allow-origin':'https://hypertimer.test','access-control-allow-headers':'authorization,content-type,if-match','access-control-expose-headers':'set-auth-token'};
+    const cors={'access-control-allow-origin':'https://hypertimer.test','access-control-allow-headers':'authorization,content-type,if-match,x-two-factor-challenge','access-control-expose-headers':'set-auth-token,x-two-factor-challenge'};
     if(route.request().method()==='OPTIONS') return route.fulfill({status:204,headers:cors});
-    if(url.pathname==='/auth/sign-in/email') return route.fulfill({json:{},headers:{...cors,'set-auth-token':'fixture-session'}});
+    if(url.pathname==='/auth/sign-in/email') return requireFactor
+      ? route.fulfill({json:{twoFactorRedirect:true},headers:{...cors,'x-two-factor-challenge':'fixture-challenge'}})
+      : route.fulfill({json:{},headers:{...cors,'set-auth-token':'fixture-session'}});
+    if(url.pathname==='/auth/two-factor/verify-totp') {
+     assert.equal(route.request().headers()['x-two-factor-challenge'],'fixture-challenge');
+     assert.equal(route.request().headers().authorization,undefined);
+     return route.fulfill({json:{},headers:{...cors,'set-auth-token':'fixture-session'}});
+    }
+    if(url.pathname==='/auth/request-password-reset' || url.pathname==='/auth/reset-password') return route.fulfill({json:{status:true},headers:cors});
     if(url.pathname==='/auth/change-password') return route.fulfill({json:{},headers:cors});
     if(url.pathname==='/account') return route.fulfill({json:{_id:'legacy-fixture',email:'fixture@example.test',Role:'Beta Tester',timers:[],revision:'1'},headers:cors});
    }
@@ -45,6 +54,33 @@ const assert=require('node:assert/strict');
   assert.equal(requests.find(r=>r.path==='/auth/change-password').body.revokeOtherSessions,true);
   assert.deepEqual(errors,[]);
   if(process.env.REAL_API_URL) await page.evaluate(()=>window.HyperTimerCloud.changePassword('new-password','beta-password'));
+  else {
+   await page.evaluate(()=>localStorage.clear());
+   await page.goto('https://hypertimer.test/#resetPassword=test-reset-token');
+   await page.reload();
+   await page.locator('#recoveryPassword').fill('fresh-password');
+   assert.equal(new URL(page.url()).hash,'');
+   await page.locator('#recoverySubmit').click();
+   await page.locator('#authStatus').getByText('Password changed. Sign in with your new password.').waitFor();
+   assert.deepEqual(requests.find(r=>r.path==='/auth/reset-password').body,{token:'test-reset-token',newPassword:'fresh-password'});
+   await page.locator('#auth_email').fill('fixture@example.test');
+   await page.locator('#authForgot').click();
+   await page.locator('#recoverySubmit').click();
+   await page.locator('#recoveryStatus').getByText('check your inbox',{exact:false}).waitFor();
+   await page.locator('#passwordResetDialog button[aria-label="Close"]').click();
+   requireFactor = true;
+   await page.locator('#settingsBtn').click();
+   await page.locator('#settingsLoginBtn').click();
+   await page.locator('#auth_email').fill('fixture@example.test');
+   await page.locator('#auth_password').fill('fresh-password');
+   await page.locator('#authSubmitBtn').click();
+   await page.locator('#authFactorCode').fill('123456');
+   assert.equal(await page.evaluate(()=>window.HyperTimerCloud.hasSession()),false);
+   await page.locator('#authSubmitBtn').click();
+   await page.locator('#authDialog').waitFor({state:'hidden'});
+   assert.equal(await page.evaluate(()=>window.HyperTimerCloud.hasSession()),true);
+   assert.deepEqual(errors,[]);
+  }
   console.log('PASS optional password UI: no automatic opening, mismatch blocked, change saved, inputs cleared, no browser errors. Backend: '+(process.env.REAL_API_URL?'deployed synthetic integration':'mocked'));
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

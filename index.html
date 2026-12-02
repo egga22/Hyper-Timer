@@ -509,6 +509,21 @@
           <button class="btn" type="button" id="settingsPasswordSave">Save password</button>
           <div class="note" id="settingsPasswordStatus" role="status" aria-live="polite"></div>
         </details>
+        <details class="settings-section" id="settingsFactorSection">
+          <summary>Two-factor authentication</summary>
+          <p class="note" id="settingsFactorStatus" role="status"></p>
+          <div id="settingsFactorControls" hidden>
+            <div class="field"><label for="settingsFactorPassword">Current password</label><input id="settingsFactorPassword" type="password" autocomplete="current-password"></div>
+            <button class="btn" type="button" id="settingsFactorToggle">Set up authenticator</button>
+          </div>
+          <div id="settingsFactorSetup" hidden>
+            <p>In your authenticator app, add a time-based account for Hyper-Timer and enter this setup key.</p>
+            <div class="field"><label for="settingsFactorKey">Setup key</label><input id="settingsFactorKey" type="text" readonly></div>
+            <div class="field"><label for="settingsFactorCode">Six-digit code</label><input id="settingsFactorCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
+            <button class="btn" type="button" id="settingsFactorVerify">Verify and enable</button>
+          </div>
+          <div id="settingsFactorBackup" hidden><p>Save these single-use backup codes somewhere safe. Each can sign you in if you lose your authenticator.</p><pre id="settingsFactorCodes"></pre></div>
+        </details>
         <div class="settings-role invisible" id="settingsRoleDisplay"></div>
         <div class="settings-section invisible" id="settingsLoopsSection">
           <div class="settings-summary">
@@ -601,6 +616,13 @@
         <label for="auth_password">Password</label>
         <input id="auth_password" type="password" required autocomplete="current-password">
       </div>
+      <button class="btn" type="button" id="authForgot">Forgot password?</button>
+      <div class="field invisible" id="authFactor">
+        <label for="authFactorCode">Authentication code</label>
+        <input id="authFactorCode" autocomplete="one-time-code" maxlength="40">
+        <label><input id="authUseBackup" type="checkbox"> Use a backup code</label>
+      </div>
+      <p class="note" id="authStatus" role="status"></p>
       <div class="footer-row" style="margin-top:1rem;">
         <a href="#" id="authModeSwitch" class="note" style="cursor:pointer;">Need an account? Sign Up</a>
         <div>
@@ -608,6 +630,18 @@
           <button class="btn primary" id="authSubmitBtn" type="button">Log In</button>
         </div>
       </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="passwordResetDialog" aria-labelledby="passwordResetTitle">
+  <form method="dialog" id="passwordResetForm">
+    <div class="dialog-header"><h2 id="passwordResetTitle">Reset password</h2><button class="btn" value="cancel" formnovalidate aria-label="Close">✕</button></div>
+    <div class="dialog-body">
+      <div class="field"><label for="recoveryEmail">Account email</label><input id="recoveryEmail" type="email" autocomplete="email"></div>
+      <div class="field invisible"><label for="recoveryPassword">New password</label><input id="recoveryPassword" type="password" minlength="8" maxlength="1024" autocomplete="new-password"></div>
+      <p class="note" id="recoveryStatus" role="status"></p>
+      <button class="btn primary" type="submit" id="recoverySubmit">Send reset link</button>
     </div>
   </form>
 </dialog>
@@ -694,7 +728,7 @@
 </dialog>
 
 <script src="cloud-config.js" defer></script>
-<script src="cloud.js" defer></script>
-<script src="script.js?v=12" defer></script>
+<script src="cloud.js?v=13" defer></script>
+<script src="script.js?v=13" defer></script>
 </body>
 </html>
