@@ -92,6 +92,7 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
+          if (body.label === 'Paused_countdown') return route.fulfill({ json: { earliest: null }, headers });
           matcherCalls.push(body);
           if (route.request().frame().page() !== page) await new Promise(resolve => setTimeout(resolve, 350));
           const { nextAt, interval } = timers[0].wheel;
@@ -208,7 +209,9 @@ const assert = require('node:assert/strict');
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await page.waitForFunction(() => window.readWheelRun()?.queue.length === 2);
-    assert.deepEqual(await page.evaluate(() => window.readWheelRun().queue.map(entry => entry.confirmed)), [false, true]);
+    const { queuedRun, runKey } = await page.evaluate(() => ({ queuedRun: window.readWheelRun(),
+      runKey: Object.keys(localStorage).find(key => key.startsWith('hyperTimer_wheel_owner_')) }));
+    assert.deepEqual(queuedRun.queue.map(entry => entry.confirmed), [false, true]);
     assert.deepEqual(await angles(), landed);
 
     await page.reload();
@@ -494,6 +497,44 @@ const assert = require('node:assert/strict');
     assert.equal(savedStack.layout, 'grid');
     assert.equal(savedStack.items[0].style, 'ring');
     assert.equal(savedStack.items[1].settings.stack.layout, 'horizontal');
+    const pausedTimer = structuredClone(source);
+    const pausedRunKey = runKey.replace('wheel_owner_', 'wheel_regression_').slice(0, -timers[0].id.length) + 'paused-letters';
+    pausedTimer.id = 'paused-letters';
+    pausedTimer.name = 'Paused Letters';
+    const nextAt = Date.now() - 4000;
+    const anchor = nextAt - 60_000;
+    Object.assign(pausedTimer.wheel, {
+      label: 'Paused_countdown', interval: 60_000, schedule: '',
+      anchor, nextAt, lastAt: anchor, lastEnd: anchor, cutoff: Date.now() + 120_000,
+      count: 1, model: { version: 1, start: new Date(anchor).toISOString(), intervals: [], tailRatePerHour: 60 },
+      countdown: 'letters', countdownSettings: {
+        letters_n: 1, lettersSubanimation: 'bar',
+        lettersSubanimationSettings: { color: '#00ff00' }
+      }
+    });
+    playback[pausedTimer.id] = true;
+    const frames = await page.evaluate(async ({ timer, run, key }) => {
+      localStorage.setItem(key, JSON.stringify({
+        ...run, startedAt: timer.wheel.startedAt, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
+        lastAt: timer.wheel.nextAt, lastEnd: timer.wheel.nextAt + timer.wheel.total,
+        terminal: undefined
+      }));
+      const wheel = await import('/wheel/client.mjs?v=22');
+      const card = document.body.appendChild(document.createElement('article'));
+      wheel.attachWheel(card);
+      const frames = [];
+      const paint = (_canvas, _timer, duration, remaining, style) => frames.push({ duration, remaining, style });
+      wheel.updateWheels([card], timer, 'regression', paint);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      wheel.updateWheels([card], timer, 'regression', paint);
+      const status = card.querySelector('[role=status]').textContent;
+      card.remove();
+      return { frames, status };
+    }, { timer: pausedTimer, run: queuedRun, key: pausedRunKey });
+    assert.equal(frames.status, 'Playback paused · 1 queued');
+    assert.equal(frames.frames.length, 2);
+    assert.ok(frames.frames.every(frame => frame.style === 'letters' && frame.duration > 25_000));
+    assert.ok(frames.frames[1].remaining < frames.frames[0].remaining);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
