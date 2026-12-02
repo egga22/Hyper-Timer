@@ -29,6 +29,10 @@
   }
   const cloud = {
     configured: !!base,
+    wheelPlayback: body => request('/api/wheel/playback', {
+      ...(body ? { method: 'POST', body } : {}),
+      signal: AbortSignal.timeout(2500)
+    }),
     wheelClock: () => request('/health', { anonymous: true, signal: AbortSignal.timeout(2000) }),
     wheel: (path, body) => request('/api/wheel/' + path, body ? { method: 'POST', body } : {}),
     hasSession: () => !!localStorage.getItem(TOKEN_KEY),
