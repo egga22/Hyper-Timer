@@ -553,6 +553,8 @@
     defaultCustomFormat: "{HH}:{mm}:{ss}",
     loopsEnabled: true,
     percentHoverEnabled: false,
+    wheelOddsDefault: "smooth",
+    wheelOddsOverrides: false,
     saveAnimationBehavior: "ask"
   };
   const KEY_PREFERENCE_STORE = "hyperTimer_v7_prefStore";
@@ -592,7 +594,7 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=18");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=19");
   function canUseWheel() {
     return !!currentUser;
   }
@@ -1298,6 +1300,8 @@
       fullscreenPlacement: validFullscreenPlacement(base.fullscreenPlacement) || "default",
       fullscreenText: validFullscreenText(base.fullscreenText) || "standard",
       percentHoverEnabled,
+      wheelOddsDefault: base.wheelOddsDefault === "instant" ? "instant" : "smooth",
+      wheelOddsOverrides: base.wheelOddsOverrides === true,
       saveAnimationBehavior: ["ask", "reset", "continue"].includes(base.saveAnimationBehavior) ? base.saveAnimationBehavior : "ask"
     };
   }
@@ -1526,6 +1530,9 @@
       settingsCustomFormat.value = sanitizedFormat;
     }
     settingsSaveAnimation.value = userPreferences.saveAnimationBehavior;
+    $("#settingsWheelOdds").hidden = !canUseWheel();
+    $("#settingsWheelOddsDefault").value = userPreferences.wheelOddsDefault;
+    $("#settingsWheelOddsOverrides").checked = userPreferences.wheelOddsOverrides;
     isUpdatingPreferenceUI = false;
     updateSettingsCustomFormatVisibility();
   }
@@ -2152,6 +2159,8 @@
     const pending = sanitizePreferences({
       ...userPreferences,
       saveAnimationBehavior: settingsSaveAnimation.value,
+      wheelOddsDefault: $("#settingsWheelOddsDefault").value,
+      wheelOddsOverrides: $("#settingsWheelOddsOverrides").checked,
       defaultStyle: settingsDefaultStyle.value,
       defaultUnits: settingsDefaultUnits.value,
       autoDisplayMode: settingsAutoUnitsMode ? settingsAutoUnitsMode.value : undefined,
@@ -2160,6 +2169,8 @@
     const current = sanitizePreferences(userPreferences);
     if (
       pending.saveAnimationBehavior === current.saveAnimationBehavior &&
+      pending.wheelOddsDefault === current.wheelOddsDefault &&
+      pending.wheelOddsOverrides === current.wheelOddsOverrides &&
       pending.defaultStyle === current.defaultStyle &&
       pending.defaultUnits === current.defaultUnits &&
       pending.autoDisplayMode === current.autoDisplayMode &&
@@ -2181,6 +2192,8 @@
     const pending = sanitizePreferences({
       ...userPreferences,
       saveAnimationBehavior: settingsSaveAnimation.value,
+      wheelOddsDefault: $("#settingsWheelOddsDefault").value,
+      wheelOddsOverrides: $("#settingsWheelOddsOverrides").checked,
       defaultStyle: settingsDefaultStyle.value,
       defaultUnits: settingsDefaultUnits.value,
       autoDisplayMode: settingsAutoUnitsMode ? settingsAutoUnitsMode.value : undefined,
@@ -2193,6 +2206,8 @@
 
     const current = sanitizePreferences(userPreferences);
     const unchanged = adjusted.saveAnimationBehavior === current.saveAnimationBehavior &&
+      adjusted.wheelOddsDefault === current.wheelOddsDefault &&
+      adjusted.wheelOddsOverrides === current.wheelOddsOverrides &&
       adjusted.defaultStyle === current.defaultStyle &&
       adjusted.defaultUnits === current.defaultUnits &&
       adjusted.autoDisplayMode === current.autoDisplayMode &&
@@ -3503,6 +3518,12 @@
   const wheelCountdownEditor = createSubanimationEditor($("#wheelCountdownOptions"), wheelCountdownPicker, true);
   const lettersSubanimationEditor = createSubanimationEditor($("#lettersSubanimationOptions"), f.lettersSubanimation);
   function loadWheelCountdown(settings) {
+    const section = $("#wheelOddsTransitionSection");
+    section.hidden = !userPreferences.wheelOddsOverrides;
+    section.open = false;
+    $("#wheelOddsTransition").value = ["smooth", "instant"].includes(settings?.oddsTransition)
+      ? settings.oddsTransition : "";
+
     wheelCountdownPicker.value = settings?.countdown || "bar";
     if (!wheelCountdownPicker.value) wheelCountdownPicker.value = "bar";
     wheelCountdownEditor.load(settings?.countdownSettings, {
@@ -5463,7 +5484,8 @@
       const cards = cardsById.get(String(t.id));
       if (!cards?.length) return;
       if (t.style === "wheel") {
-        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawWheelCountdown);
+        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawWheelCountdown,
+          (userPreferences.wheelOddsOverrides && t.wheel?.oddsTransition || userPreferences.wheelOddsDefault) !== "instant");
         return;
       }
       const template = t.units==="custom" ? resolveCustomFormatValue(t.format) : null;
@@ -5540,6 +5562,8 @@
 
   if (settingsBtn) settingsBtn.addEventListener('click', () => openSettingsDialog());
   settingsSaveAnimation.addEventListener("change", handlePreferenceFieldChange);
+  $("#settingsWheelOddsDefault").addEventListener("change", handlePreferenceFieldChange);
+  $("#settingsWheelOddsOverrides").addEventListener("change", handlePreferenceFieldChange);
   if (settingsDefaultStyle) settingsDefaultStyle.addEventListener('change', handlePreferenceFieldChange);
   if (settingsDefaultUnits) settingsDefaultUnits.addEventListener('change', handlePreferenceFieldChange);
   if (settingsAutoUnitsMode) settingsAutoUnitsMode.addEventListener('change', handlePreferenceFieldChange);

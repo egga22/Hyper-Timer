@@ -72,17 +72,32 @@ function positionWheel({ dial, label }, angle) {
   label.setAttribute('transform', `rotate(${-rotation})`);
 }
 
+function resizeWheel({ icon, wedge, labelAnchor, label }, fraction, { commonColor, rareColor }) {
+  const angle = fraction * Math.PI * 2;
+  wedge.setAttribute('d', `M 0 0 L 0 -47 A 47 47 0 ${fraction > .5 ? 1 : 0} 1 ${47 * Math.sin(angle)} ${-47 * Math.cos(angle)} Z`);
+  const smaller = Math.min(fraction, 1 - fraction);
+  const middle = fraction > .5 ? angle / 2 : (Math.PI * 2 + angle) / 2;
+  labelAnchor.setAttribute('transform', `translate(${20 * Math.sin(middle)} ${-20 * Math.cos(middle)})`);
+  const smallerText = percent(smaller);
+  const largerText = percent(1 - smaller);
+  const description = fraction > .5
+    ? `${smallerText} ${commonColor}; ${largerText} ${rareColor}`
+    : `${largerText} ${commonColor}; ${smallerText} ${rareColor}`;
+  if (icon.getAttribute('aria-label') !== description) {
+    icon.setAttribute('aria-label', description);
+    label.firstChild.textContent = largerText;
+    label.lastChild.textContent = `(100% − ${smallerText})`;
+  }
+}
+
 function makeStack(stack, outcome, colors, angles = []) {
   const count = outcome.wheels.length;
   const columns = Math.min(count, 4);
   stack.style.setProperty('--wheel-columns', columns);
   stack.style.setProperty('--wheel-rows', Math.ceil(count / columns));
-  const fraction = outcome.rareFraction;
-  const angle = fraction * Math.PI * 2;
   const wheels = outcome.wheels.map((wheel, index) => {
     const icon = svg('svg');
     icon.setAttribute('viewBox', '-52 -58 104 110');
-    icon.setAttribute('aria-label', `${percent(1 - fraction)} ${wheel.commonColor}; ${percent(fraction)} ${wheel.rareColor}`);
     icon.setAttribute('role', 'img');
     const dial = svg('g');
     dial.classList.add('wheel-dial');
@@ -90,20 +105,12 @@ function makeStack(stack, outcome, colors, angles = []) {
     circle.setAttribute('r', '47');
     circle.setAttribute('fill', colors[wheel.commonColor]);
     const wedge = svg('path');
-    wedge.setAttribute('d', `M 0 0 L 0 -47 A 47 47 0 ${fraction > .5 ? 1 : 0} 1 ${47 * Math.sin(angle)} ${-47 * Math.cos(angle)} Z`);
     wedge.setAttribute('fill', colors[wheel.rareColor]);
     dial.append(circle, wedge);
-    const largeIsRare = fraction > .5;
-    const smaller = Math.min(fraction, 1 - fraction);
-    const middle = largeIsRare ? angle / 2 : (Math.PI * 2 + angle) / 2;
     const labelAnchor = svg('g');
-    labelAnchor.setAttribute('transform', `translate(${20 * Math.sin(middle)} ${-20 * Math.cos(middle)})`);
     const label = svg('g');
     label.classList.add('wheel-label');
-    for (const [lineY, size, text] of [
-      [2, 10, percent(1 - smaller)],
-      [10, 5, `(100% − ${percent(smaller)})`]
-    ]) {
+    for (const [lineY, size] of [[2, 10], [10, 5]]) {
       const node = svg('text');
       node.setAttribute('y', lineY);
       node.setAttribute('text-anchor', 'middle');
@@ -113,7 +120,6 @@ function makeStack(stack, outcome, colors, angles = []) {
       node.setAttribute('stroke', '#111218');
       node.setAttribute('stroke-width', '1.2');
       node.setAttribute('paint-order', 'stroke');
-      node.textContent = text;
       label.append(node);
     }
     labelAnchor.append(label);
@@ -122,7 +128,8 @@ function makeStack(stack, outcome, colors, angles = []) {
     pointer.setAttribute('d', 'M -5 -55 L 5 -55 L 0 -43 Z');
     pointer.setAttribute('fill', '#fff');
     icon.append(dial, pointer);
-    const rendered = { icon, dial, label };
+    const rendered = { icon, dial, circle, wedge, labelAnchor, label };
+    resizeWheel(rendered, outcome.rareFraction, wheel);
     positionWheel(rendered, angles[index] ?? 0);
     return rendered;
   });
@@ -247,7 +254,8 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
     anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label, rss,
     count, total, nextAt: first, startedAt: sameTrigger ? settings.startedAt : now,
     lastAt: Math.max(previousStart, forecast.start), lastEnd: Math.max(previousEnd, forecast.start),
-    countdown: field('Countdown').value
+    countdown: field('Countdown').value,
+    oddsTransition: field('OddsTransition').value || undefined
   };
 }
 
@@ -284,10 +292,10 @@ function readFeedSettings() {
 }
 
 function makeWheelTemplate(config) {
-  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings, rss } = config;
+  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings, oddsTransition, rss } = config;
   return {
     referenceTime: startedAt, cutoffAfter: cutoff - startedAt, model, interval, schedule,
-    animation, colors, minimums, countdown, countdownSettings,
+    animation, colors, minimums, countdown, countdownSettings, oddsTransition,
     rss: feedRuleSettings(rss)
   };
 }
@@ -814,7 +822,63 @@ export function collectWheelResults(timers, user) {
   }
 }
 
-export function updateWheels(cards, timer, user, paintProgress) {
+function showWaitingOdds(view, run, smooth) {
+  const { config, nextAt, stored: state } = run;
+  const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, nextAt);
+  const next = planOutcome(odds, config.minimums, config.count, false, () => 0);
+  const nextChance = Math.exp(odds.logGreen);
+  const entry = smooth && state.lastEntry;
+  const start = entry?.finishedAt ?? state.lastEnd;
+  const angles = state.scheduledAngles;
+  const previous = entry && entryMotion(run, entry).outcome;
+  const previousChance = entry ? Math.exp(entry.odds.logGreen) : nextChance;
+  const canResize = previous && previous.wheels.length === next.wheels.length && start < nextAt;
+  if (!canResize || (previous.rareFraction === next.rareFraction && previousChance === nextChance &&
+      previous.wheels.every((wheel, i) => wheel.commonColor === next.wheels[i].commonColor && wheel.rareColor === next.wheels[i].rareColor) &&
+      COLORS.every(color => entry.config.colors[color] === config.colors[color]))) {
+    makeStack(view.stack, next, config.colors, angles);
+    view.odds.textContent = 'Chance this spin ' + percent(nextChance);
+    return;
+  }
+
+  const wheels = makeStack(view.stack, previous, entry.config.colors, angles);
+  const interpolate = (from, to, progress) => (1 - progress) * from + progress * to;
+  function paint() {
+    if (!view.stack.isConnected || view.shownAt !== nextAt ||
+        view.shownConfig !== config || view.shownSmooth !== smooth ||
+        run.nextAt !== nextAt || run.stored !== state || state.queue.length ||
+        run.playing || state.terminal) return;
+    const progress = Math.max(0, Math.min(1, (wheelNow() - start) / (nextAt - start)));
+    const fraction = interpolate(previous.rareFraction, next.rareFraction, progress);
+    wheels.forEach((rendered, i) => {
+      const from = previous.wheels[i];
+      const to = next.wheels[i];
+      if (from.commonColor === to.rareColor && from.rareColor === to.commonColor &&
+          entry.config.colors[from.commonColor] === config.colors[from.commonColor] &&
+          entry.config.colors[from.rareColor] === config.colors[from.rareColor]) {
+        // Keep each result's color when the larger and smaller wedges trade places.
+        positionWheel(rendered, (angles[i] ?? 0) + next.rareFraction * 360 * progress);
+        resizeWheel(rendered, interpolate(previous.rareFraction, 1 - next.rareFraction, progress), from);
+        return;
+      }
+      // Fade between colors if the forecast changes which outcomes this wheel represents.
+      for (const [shape, color] of [[rendered.circle, 'commonColor'], [rendered.wedge, 'rareColor']]) {
+        const oldFill = entry.config.colors[from[color]];
+        const newFill = config.colors[to[color]];
+        if (oldFill !== newFill) {
+          shape.style.fill = progress === 1 ? newFill : `color-mix(in srgb, ${oldFill} ${(1 - progress) * 100}%, ${newFill})`;
+        }
+      }
+      resizeWheel(rendered, fraction, progress < .5 ? from : to);
+    });
+    const caption = 'Chance this spin ' + percent(interpolate(previousChance, nextChance, progress));
+    if (view.odds.textContent !== caption) view.odds.textContent = caption;
+    if (progress < 1) requestAnimationFrame(paint);
+  }
+  paint();
+}
+
+export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   if (!timer.wheel) return;
   syncPlayback(user);
   let run;
@@ -870,13 +934,11 @@ export function updateWheels(cards, timer, user, paintProgress) {
       paintProgress(view.progress, timer, motion.duration, motion.duration, style);
     }
     if (run.nextAt && !queued && !state.terminal) {
-      if ((view.shownAt !== run.nextAt || view.shownConfig !== run.config) && !run.playing) {
-        const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
-        const current = planOutcome(nextOdds, run.config.minimums, run.config.count, false, () => 0);
-        makeStack(view.stack, current, timer.wheel.colors, state.scheduledAngles);
-        view.odds.textContent = 'Chance this spin ' + percent(Math.exp(nextOdds.logGreen));
+      if (!run.playing && (view.shownAt !== run.nextAt || view.shownConfig !== run.config || view.shownSmooth !== smooth)) {
         view.shownAt = run.nextAt;
         view.shownConfig = run.config;
+        view.shownSmooth = smooth;
+        showWaitingOdds(view, run, smooth);
       }
       if (waiting) {
         const remaining = Math.max(0, run.nextAt - now);

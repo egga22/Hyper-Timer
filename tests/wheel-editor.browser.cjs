@@ -84,11 +84,17 @@ const assert = require('node:assert/strict');
     await page.route('**/*', mockSite);
     await page.goto('https://hypertimer.test');
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Owner'));
+    await page.locator('#settingsBtn').click();
+    await page.locator('#settingsWheelOdds summary').click();
+    assert.equal(await page.locator('#settingsWheelOddsDefault').inputValue(), 'smooth');
+    assert.equal(await page.locator('#settingsWheelOddsOverrides').isChecked(), false);
+    await page.keyboard.press('Escape');
     await page.locator('#addBtn').click();
     await page.locator('#f_mode').selectOption('chance');
     await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
     await page.locator('#wheelLabel option[value="Label_1"]').waitFor({ state: 'attached' });
     await page.locator('#wheelLabel').selectOption('Label_1');
+    assert.equal(await page.locator('#wheelOddsTransitionSection').isHidden(), true);
     const wheelStyles = await page.locator('#wheelCountdown option').evaluateAll(options => options.map(option => option.value));
     assert.deepEqual(wheelStyles, ['bar', 'ring', 'pie', 'multibar', 'letters', 'color', 'pro', 'none']);
     const letterStyles = await page.locator('#f_lettersSubanimation option').evaluateAll(options => options.map(option => option.value));
@@ -144,6 +150,15 @@ const assert = require('node:assert/strict');
     assert.equal((await timing(page)).at, timers[0].wheel.nextAt);
     assert.deepEqual(await timing(phone), await timing(page));
     await countdown.waitFor();
+    // The first spin has a longer probability window than subsequent spins.
+    // Its wedge should keep changing after playback hands off to the countdown.
+    const wedge = page.locator('.card[data-display-style=wheel] .wheel-dial > path').first();
+    const firstPath = await wedge.getAttribute('d');
+    await page.waitForFunction(path => {
+      const card = document.querySelector('.card[data-display-style=wheel]');
+      return !card.querySelector('.wheel-countdown').hidden &&
+        card.querySelector('.wheel-dial > path').getAttribute('d') !== path;
+    }, firstPath, { timeout: 1000 });
     const landed = await angles();
     assert.notDeepEqual(landed, initial);
     const saved = await page.evaluate(() => window.readWheelRun().angles);
