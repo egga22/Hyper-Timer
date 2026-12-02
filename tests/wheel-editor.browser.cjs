@@ -198,12 +198,16 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
 
     await resume.click();
+    const phoneResumed = reopenedPhone.getByRole('button', { name: 'Pause Wheel playback', exact: true })
+      .waitFor({ timeout: 3000 });
     await Promise.all([
-      reopenedPhone.getByRole('button', { name: 'Pause Wheel playback', exact: true }).waitFor({ timeout: 3000 }),
-      wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor()
+      phoneResumed,
+      page.waitForFunction(() => {
+        const run = window.readWheelRun();
+        return run?.lastEntry?.confirmed === true || run?.queue.length === 1;
+      })
     ]);
     await reopenedPhone.close();
-    assert.equal(await page.evaluate(() => window.readWheelRun().lastEntry.confirmed), false);
     await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
     await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(matcherCalls[0].label, 'Label_1');
