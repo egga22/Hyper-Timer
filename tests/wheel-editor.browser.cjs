@@ -14,7 +14,9 @@ const assert = require('node:assert/strict');
     let role = 'Owner';
     let timers = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => {
+    function initPage(clockSkew) {
+      const now = Date.now;
+      Date.now = () => now() + clockSkew;
       localStorage.setItem('hyperTimer_secure_session_v1', 'test-session');
       localStorage.setItem('hyperTimer_v6_user', JSON.stringify({ id: 'owner', role: 'Owner', email: 'owner@example.test' }));
       window.readWheelRun = () => {
@@ -26,8 +28,9 @@ const assert = require('node:assert/strict');
         if (this.canvas.classList.contains('wheel-progress')) this.canvas.dataset.drawnText = text;
         return fillText.call(this, text, ...args);
       };
-    });
-    await page.route('**/*', async route => {
+    }
+    await page.addInitScript(initPage, 0);
+    async function mockSite(route) {
       const url = new URL(route.request().url());
       if (url.hostname === 'api.test') {
         const headers = {
@@ -37,6 +40,7 @@ const assert = require('node:assert/strict');
         };
         const method = route.request().method();
         if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (url.pathname === '/health') return route.fulfill({ json: { now: Date.now() }, headers });
         if (url.pathname === '/account') {
           if (method === 'PATCH') timers = route.request().postDataJSON().timers || timers;
           return route.fulfill({ json: { _id: 'owner', email: 'owner@example.test', Role: role, timers, revision: '1' }, headers });
@@ -56,6 +60,7 @@ const assert = require('node:assert/strict');
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
           matcherCalls.push(body);
+          if (route.request().frame().page() !== page) await new Promise(resolve => setTimeout(resolve, 350));
           const { nextAt, interval } = timers[0].wheel;
           return route.fulfill({ json: { earliest: nextAt + interval + 1 }, headers });
         }
@@ -67,7 +72,8 @@ const assert = require('node:assert/strict');
       }
       const body = file === 'cloud-config.js' ? 'window.HYPER_TIMER_API_URL="https://api.test";' : fs.readFileSync(file, 'utf8');
       return route.fulfill({ body, contentType: /\.m?js$/.test(file) ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' });
-    });
+    }
+    await page.route('**/*', mockSite);
     await page.goto('https://hypertimer.test');
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Owner'));
     await page.locator('#addBtn').click();
@@ -108,7 +114,27 @@ const assert = require('node:assert/strict');
       return matrix.a > 0 && Math.abs(matrix.b) < 1e-8 && Math.abs(matrix.c) < 1e-8;
     })));
 
-    await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === false);
+    // Independent browser storage, an inaccurate device clock, and a slower match check.
+    const phone = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+    await phone.addInitScript(initPage, 30_000);
+    await phone.route('**/*', mockSite);
+    await phone.goto('https://hypertimer.test');
+    const phoneAngles = () => phone.locator('.card[data-display-style=wheel] .wheel-dial')
+      .evaluateAll(nodes => nodes.map(node => node.transform.baseVal.getItem(0).angle));
+    await phone.locator('.card[data-display-style=wheel] .wheel-countdown').waitFor();
+    assert.deepEqual(await phoneAngles(), initial);
+
+    await Promise.all([page, phone].map(device =>
+      device.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === false)));
+    await phone.locator('.card[data-display-style=wheel] .wheel-countdown').waitFor();
+    assert.deepEqual(await phoneAngles(), await angles());
+    const timing = device => device.evaluate(() => {
+      const { at, finishedAt } = window.readWheelRun().lastEntry;
+      return { at, finishedAt };
+    });
+    assert.equal((await timing(page)).at, timers[0].wheel.nextAt);
+    assert.deepEqual(await timing(phone), await timing(page));
+    await phone.close();
     await countdown.waitFor();
     const landed = await angles();
     assert.notDeepEqual(landed, initial);

@@ -1,3 +1,4 @@
+import { planOutcome } from './model.mjs';
 import { spinDuration } from './schedule.mjs';
 
 const CIRCLE = 360;
@@ -58,3 +59,25 @@ export function angleAt(wheel, elapsed) {
   const phase = Math.max(0, Math.min(1, (elapsed - wheel.startAt) / (wheel.endAt - wheel.startAt)));
   return wheel.from + (wheel.to - wheel.from) * (1 - (1 - phase) ** 3);
 }
+
+// A timer and scheduled instant identify the same random stream on every device.
+export function wheelRandom(...parts) {
+  let seed = 2166136261;
+  for (const char of JSON.stringify(parts)) {
+    seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  }
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let value = Math.imul(seed ^ (seed >>> 15), seed | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function scheduledMotion(timerId, at, odds, config, confirmed, from) {
+  const random = wheelRandom(timerId, at);
+  const outcome = planOutcome(odds, config.minimums, config.count, confirmed, random);
+  return { outcome, motion: planMotion(outcome, config.animation, from, random) };
+}
+
+export const restingAngles = motion => motion.wheels.map(wheel => modCircle(wheel.to));

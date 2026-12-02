@@ -5,11 +5,11 @@
   let revision = null;
   let writes = Promise.resolve();
   let factorChallenge;
-  async function request(path, { method = 'GET', body, headers = {}, anonymous = false } = {}) {
+  async function request(path, { method = 'GET', body, headers = {}, anonymous = false, signal } = {}) {
     if (!base) throw new Error('Cloud migration has not been activated. Local timers remain available.');
     const token = anonymous ? null : localStorage.getItem(TOKEN_KEY);
     const response = await fetch(base + path, {
-      method, credentials: 'omit', cache: 'no-store',
+      method, signal, credentials: 'omit', cache: 'no-store',
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
@@ -29,6 +29,7 @@
   }
   const cloud = {
     configured: !!base,
+    wheelClock: () => request('/health', { anonymous: true, signal: AbortSignal.timeout(2000) }),
     wheel: (path, body) => request('/api/wheel/' + path, body ? { method: 'POST', body } : {}),
     hasSession: () => !!localStorage.getItem(TOKEN_KEY),
     async login(email, password) {

@@ -591,7 +591,7 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=12");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=13");
   function canUseWheel() {
     return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
   }
