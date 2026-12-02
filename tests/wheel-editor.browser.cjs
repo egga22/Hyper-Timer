@@ -188,7 +188,9 @@ const assert = require('node:assert/strict');
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await page.waitForFunction(() => window.readWheelRun()?.queue.length === 2);
-    assert.deepEqual(await page.evaluate(() => window.readWheelRun().queue.map(entry => entry.confirmed)), [false, true]);
+    const { queuedRun, runKey } = await page.evaluate(() => ({ queuedRun: window.readWheelRun(),
+      runKey: Object.keys(localStorage).find(key => key.startsWith('hyperTimer_wheel_owner_')) }));
+    assert.deepEqual(queuedRun.queue.map(entry => entry.confirmed), [false, true]);
     assert.deepEqual(await angles(), landed);
 
     await page.reload();
@@ -454,10 +456,22 @@ const assert = require('node:assert/strict');
         lettersSubanimationSettings: { color: '#00ff00' }
       }
     });
-    timers.push(pausedTimer);
+    timers = [pausedTimer];
     playback[pausedTimer.id] = true;
-    await page.reload();
-    const pausedCard = page.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Paused Letters' });
+    const pausedPage = await browser.newPage({ serviceWorkers: 'block' });
+    pausedPage.on('pageerror', error => errors.push(error.message));
+    await pausedPage.addInitScript(initPage, 0);
+    await pausedPage.addInitScript(({ timer, run, key }) => {
+      localStorage.setItem('hyperTimer_v6_timers', JSON.stringify([timer]));
+      localStorage.setItem(key, JSON.stringify({
+        ...run, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
+        lastAt: timer.wheel.nextAt, lastEnd: timer.wheel.nextAt + timer.wheel.total,
+        terminal: undefined
+      }));
+    }, { timer: pausedTimer, run: queuedRun, key: runKey.slice(0, -timers[0].id.length) + pausedTimer.id });
+    await pausedPage.route('**/*', mockSite);
+    await pausedPage.goto('https://hypertimer.test');
+    const pausedCard = pausedPage.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Paused Letters' });
     await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).waitFor();
     const pausedCanvas = pausedCard.locator('.wheel-progress');
     await pausedCanvas.locator('xpath=self::*[string-length(@data-drawn-text)=1]').waitFor();
@@ -466,7 +480,7 @@ const assert = require('node:assert/strict');
     const getAngles = () => pausedDials.evaluateAll(dials => dials.map(dial => dial.transform.baseVal.getItem(0).angle));
     const pausedAngles = await getAngles();
     await pausedCard.locator('.wheel-countdown').getByText(/Next spin in/).waitFor();
-    await page.waitForFunction(letter => {
+    await pausedPage.waitForFunction(letter => {
       const canvas = document.querySelector('[data-id="paused-letters"] .wheel-progress');
       if (canvas?.dataset.drawnText === letter) return false;
       const pixel = canvas?.getContext('2d').getImageData(canvas.width * .05, canvas.height - 12, 1, 1).data;
