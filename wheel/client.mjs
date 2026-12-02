@@ -309,7 +309,6 @@ export function setupEditor() {
       field('DurationMode').value = settings?.animation.mode || 'per-wheel';
       field('MinDegrees').value = settings?.animation.minDegrees ?? 360;
       field('MaxDegrees').value = settings?.animation.maxDegrees ?? 1080;
-      field('Countdown').value = settings?.countdown || 'bar';
       const selectedMinimums = (timer && localMinimums(owner, timer.id)) || settings?.minimums;
       const baseMinimum = selectedMinimums?.green ?? .05;
       field('Minimum').value = +(baseMinimum * 100).toFixed(6);

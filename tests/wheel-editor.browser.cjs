@@ -20,6 +20,11 @@ const assert = require('node:assert/strict');
         const key = Object.keys(localStorage).find(key => key.startsWith('hyperTimer_wheel_owner_'));
         return JSON.parse(localStorage.getItem(key));
       };
+      const fillText = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        if (this.canvas.classList.contains('wheel-progress')) this.canvas.dataset.drawnText = text;
+        return fillText.call(this, text, ...args);
+      };
     });
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
@@ -139,12 +144,61 @@ const assert = require('node:assert/strict');
     assert.equal(timers[0].style, 'wheel');
     assert.equal(timers[0].wheel.count, 2);
     assert.deepEqual(errors, []);
+
+    await page.locator('#addBtn').click();
+    await page.locator('#f_name').fill('Letter countdown');
+    await page.locator('#f_style').selectOption('wheel');
+    await page.locator('#wheelLabel option[value="Label_1"]').waitFor({ state: 'attached' });
+    await page.locator('#wheelLabel').selectOption('Label_1');
+    await page.locator('#wheelInterval').fill('3600');
+    await page.locator('#wheelForecast').fill(JSON.stringify({
+      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: .1
+    }));
+    await page.locator('#wheelCountdown').evaluate(picker => { picker.closest('details').open = true; });
+    await page.locator('#wheelCountdown').selectOption('letters');
+    await page.locator('#wheelCountdownOptions > details > summary').click();
+    await page.locator('#wheelCountdownOptions-letters_n').fill('2');
+    await page.locator('#wheelCountdownOptions-lettersSubanimation').selectOption('color');
+    const nested = page.locator('#wheelCountdownOptions-betweenLetters');
+    await nested.locator('summary').click();
+    await nested.getByLabel('Use custom colors').check();
+    await nested.getByLabel('Primary color').fill('#00ff00');
+    await nested.getByLabel('Secondary color').fill('#00ff00');
+    await page.locator('#saveBtn').click();
+    const configuredWheel = page.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Letter countdown' });
+    const letterCanvas = configuredWheel.locator('.wheel-progress');
+    await letterCanvas.locator('xpath=self::*[string-length(@data-drawn-text)=2]').waitFor();
+    assert.ok(await letterCanvas.evaluate(canvas => {
+      const pixel = canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height - 12, 1, 1).data;
+      return pixel[0] === 0 && pixel[1] === 255 && pixel[2] === 0 && pixel[3] === 255;
+    }));
+    await configuredWheel.getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.equal(await page.locator('#wheelCountdownOptions-letters_n').inputValue(), '2');
+    assert.equal(await page.locator('#wheelCountdownOptions-lettersSubanimation').inputValue(), 'color');
+    assert.equal(await nested.getByLabel('Primary color').inputValue(), '#00ff00');
+    await page.keyboard.press('Escape');
+
+    await page.locator('#addBtn').click();
+    await page.locator('#f_name').fill('Regular Letters');
+    await page.locator('#f_style').selectOption('letters');
+    await page.locator('#lettersSubanimationSettings > summary').click();
+    await page.locator('#f_lettersSubanimation').selectOption('multibar');
+    await page.locator('#lettersSubanimationOptions summary').click();
+    await page.locator('#lettersSubanimationOptions-mb_bars').fill('4');
+    await page.locator('#lettersSubanimationOptions-mb_ticks').fill('12');
+    await page.locator('#saveBtn').click();
+    const configuredLetters = page.locator('.card[data-display-style="letters"]').filter({ hasText: 'Regular Letters' });
+    await configuredLetters.getByRole('button', { name: 'Edit', exact: true }).click();
+    assert.equal(await page.locator('#lettersSubanimationOptions-mb_bars').inputValue(), '4');
+    assert.equal(await page.locator('#lettersSubanimationOptions-mb_ticks').inputValue(), '12');
+    await page.keyboard.press('Escape');
+
     role = 'Standard';
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Standard'));
     await page.locator('#addBtn').click();
     assert.equal(await page.locator('#f_style option[value="wheel"]').isDisabled(), true);
     assert.deepEqual(errors, []);
-    console.log('PASS Wheel editor, continuous positions, upright labels, pause, background queue, replay and role gating with mocked Gmail.');
+    console.log('PASS Wheel editor, positions, pause, replay, configurable subanimations and role gating with mocked Gmail.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
