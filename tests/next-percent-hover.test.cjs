@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../script.js'), 'utf8');
 const split = source.slice(source.indexOf('  function splitTime('), source.indexOf('  function fmtCustom('));
-const hover = source.slice(source.indexOf('  function updatePercentHover('), source.indexOf('  function drawVisual('));
+const hover = source.slice(source.indexOf('  function percentageDigits('), source.indexOf('  function drawVisual('));
 const context = { baseTotal: timer => timer.duration, remainingMs: timer => timer.remaining };
 vm.runInNewContext(split + hover, context);
 
