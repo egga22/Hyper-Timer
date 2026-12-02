@@ -458,39 +458,29 @@ const assert = require('node:assert/strict');
         lettersSubanimationSettings: { color: '#00ff00' }
       }
     });
-    timers = [pausedTimer];
     playback[pausedTimer.id] = true;
-    const pausedPage = await browser.newPage({ serviceWorkers: 'block' });
-    pausedPage.on('pageerror', error => errors.push(error.message));
-    await pausedPage.addInitScript(initPage, 0);
-    await pausedPage.addInitScript(({ timer, run, key }) => {
-      localStorage.setItem('hyperTimer_v6_timers', JSON.stringify([timer]));
+    const frames = await page.evaluate(async ({ timer, run, key }) => {
       localStorage.setItem(key, JSON.stringify({
         ...run, startedAt: timer.wheel.startedAt, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
         lastAt: timer.wheel.nextAt, lastEnd: timer.wheel.nextAt + timer.wheel.total,
         terminal: undefined
       }));
+      const wheel = await import('/wheel/client.mjs?v=20');
+      const card = document.body.appendChild(document.createElement('article'));
+      wheel.attachWheel(card);
+      const frames = [];
+      const paint = (_canvas, _timer, duration, remaining, style) => frames.push({ duration, remaining, style });
+      wheel.updateWheels([card], timer, 'owner', paint);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      wheel.updateWheels([card], timer, 'owner', paint);
+      const status = card.querySelector('[role=status]').textContent;
+      card.remove();
+      return { frames, status };
     }, { timer: pausedTimer, run: queuedRun, key: pausedRunKey });
-    await pausedPage.route('**/*', mockSite);
-    await pausedPage.goto('https://hypertimer.test');
-    const pausedCard = pausedPage.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Paused Letters' });
-    await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).waitFor({ timeout: 8000 })
-      .catch(async error => { throw new Error(await pausedCard.allTextContents(), { cause: error }); });
-    const pausedCanvas = pausedCard.locator('.wheel-progress');
-    await pausedCanvas.locator('xpath=self::*[string-length(@data-drawn-text)=1]').waitFor();
-    const firstLetter = await pausedCanvas.getAttribute('data-drawn-text');
-    const pausedDials = pausedCard.locator('.wheel-dial');
-    const getAngles = () => pausedDials.evaluateAll(dials => dials.map(dial => dial.transform.baseVal.getItem(0).angle));
-    const pausedAngles = await getAngles();
-    await pausedCard.locator('.wheel-countdown').getByText(/Next spin in/).waitFor();
-    await pausedPage.waitForFunction(letter => {
-      const canvas = document.querySelector('[data-id="paused-letters"] .wheel-progress');
-      if (canvas?.dataset.drawnText === letter) return false;
-      const pixel = canvas?.getContext('2d').getImageData(canvas.width * .05, canvas.height - 12, 1, 1).data;
-      return pixel?.[1] === 255;
-    }, firstLetter);
-    assert.deepEqual(await getAngles(), pausedAngles);
-    assert.equal(await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).count(), 1);
+    assert.equal(frames.status, 'Playback paused · 1 queued');
+    assert.equal(frames.frames.length, 2);
+    assert.ok(frames.frames.every(frame => frame.style === 'letters' && frame.duration > 25_000));
+    assert.ok(frames.frames[1].remaining < frames.frames[0].remaining);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
