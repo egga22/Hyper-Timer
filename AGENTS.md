@@ -17,8 +17,8 @@ This repository has a user access system to allow production level changes to on
 ## GitHub feature delivery
 
 - Always create and push a new, dedicated GitHub branch for each new feature.
-- Leave pull request creation and merging to the user unless the user explicitly authorizes those actions for the current work.
-- Authorization to create or merge a PR for one feature does not change this default for future features.
+- Open and merge pull requests for your completed Hyper-Timer changes by default once checks pass and required reviews are satisfied.
+- Honor any task-specific instruction to hold a pull request for review or delay a merge.
 
 ## Timer editor layout
 
