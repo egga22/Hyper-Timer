@@ -12,7 +12,7 @@ const verifier = 'm'.repeat(64);
 const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
 const digest = (value, encoding = 'hex') => createHash('sha256').update(value).digest(encoding);
 
-function fixture() {
+function fixture(client = { clientId: 'chatgpt', clientSecret: 'secret-test', redirectUri }) {
   const app = new Hono();
   const keys = new Map(['timers:write', 'timers:read'].map(scope => {
     const key = `test-${scope}`;
@@ -53,7 +53,7 @@ function fixture() {
   };
   const { verifyToken, challenge } = addMcpOAuth(app, {
     pool: { query },
-    oauth: { apiUrl: origin, clientId: 'chatgpt', clientSecret: 'secret-test', redirectUri },
+    oauth: { apiUrl: origin, ...client },
     verifyKey: async (key, { hashed = false } = {}) => keys.get(hashed ? key : digest(key)) ?? null
   });
   return { app, keys, grants, challenge, verifyToken };
@@ -133,4 +133,31 @@ test('MCP OAuth authorization code is bound to PKCE, grants only requested acces
   assert.equal(await verifyToken(tokens.access_token), null);
   keys.delete(digest('test-timers:write'));
   assert.equal(await verifyToken(replacement.access_token), null);
+});
+
+test('ChatGPT can discover and connect through its shared client identity with PKCE', async () => {
+  const { app, verifyToken } = fixture({});
+  const clientId = 'https://chatgpt.com/oauth/client.json';
+  const metadata = await (await app.request(origin + '/.well-known/oauth-authorization-server')).json();
+  assert.equal(metadata.client_id_metadata_document_supported, true);
+  assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ['none']);
+  const params = authorizationParameters({ client_id: clientId, scope: 'timers:write offline_access',
+    decision: 'allow', key: 'test-timers:write' });
+  const wrongCallback = new URLSearchParams(params);
+  wrongCallback.set('redirect_uri', 'https://chatgpt.com/connector/oauth/another-id');
+  assert.equal((await post(app, authorizationPath, wrongCallback, { Origin: origin })).status, 400);
+  const approved = await post(app, authorizationPath, params, { Origin: origin });
+  assert.equal(approved.status, 303);
+  const callback = new URL(approved.headers.get('Location'));
+  assert.equal(callback.origin + callback.pathname, redirectUri);
+  assert.equal(callback.searchParams.get('iss'), origin);
+  const grant = { client_id: clientId, resource, redirect_uri: redirectUri,
+    grant_type: 'authorization_code', code: callback.searchParams.get('code'), code_verifier: verifier };
+  assert.equal((await post(app, tokenPath, { ...grant, client_id: 'https://wrong.example/client.json' })).status, 401);
+  assert.equal((await post(app, tokenPath, { ...grant, code_verifier: 'n'.repeat(64) })).status, 400);
+  const token = await post(app, tokenPath, grant);
+  assert.equal(token.status, 200);
+  const access = await token.json();
+  assert.equal((await verifyToken(access.access_token)).scope, 'timers:write');
+  assert.ok(access.refresh_token);
 });

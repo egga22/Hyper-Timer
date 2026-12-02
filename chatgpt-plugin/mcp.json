@@ -9,9 +9,7 @@
           "auth": {
             "type": "oauth",
             "client": {
-              "mode": "provided",
-              "clientId": "hyper-timer-chatgpt",
-              "tokenEndpointAuthMethod": "client_secret_basic"
+              "mode": "cimd"
             },
             "baseScopes": [
               "timers:read",
