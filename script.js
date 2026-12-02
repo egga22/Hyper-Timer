@@ -2978,6 +2978,7 @@
     if (t.style === "pro") ensureProSplitState(t);
     const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, format: resolveFormatForUnits(t.units, t.format),
       ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n, lettersSubanimation: normalizeSubanimation(t.lettersSubanimation),
+      lettersSubanimationSettings: t.lettersSubanimationSettings,
       triggers:t.triggers, doneSoundDataUrl:t.doneSoundDataUrl, doneTts:t.doneTts, name: pickTemplateName(t) };
     if (t.style === "pro"){
       tpl.splitStyles = [...(t.splitStyles||PRO_SPLIT_STYLES)];
@@ -3150,7 +3151,8 @@
     } else if (!wheelSelected) delete $("#wheelEditor").dataset.open;
     const isPro = styleVal === 'pro';
     const isLetters = styleVal === 'letters' || isPro;
-    const isColor = wheelSelected || styleVal === 'color' || isPro || (isLetters && f.lettersSubanimation.value === 'color');
+    const isColor = wheelSelected || styleVal === 'color' || isPro ||
+      (isLetters && ['color', 'pro'].includes(f.lettersSubanimation.value));
     subanimation.classList.toggle('invisible', !isLetters);
     if (row) row.classList.toggle('invisible', !isLetters);
     if (color2Row) color2Row.classList.toggle('invisible', !isColor);
@@ -3161,6 +3163,106 @@
   }
 
   f.lettersSubanimation.addEventListener("change", updateStyleUI);
+
+  function createSubanimationEditor(container, picker, allowLetters = false) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    details.append(summary);
+    container.append(details);
+    const fields = {};
+    function addField(key, source, label) {
+      const row = document.createElement("div");
+      row.className = "field";
+      const title = document.createElement("label");
+      const input = source.cloneNode(true);
+      input.id = `${container.id}-${key}`;
+      title.htmlFor = input.id;
+      title.textContent = label;
+      row.append(title, input);
+      details.append(row);
+      fields[key] = input;
+      return row;
+    }
+
+    const customColors = document.createElement("input");
+    customColors.type = "checkbox";
+    const colorToggle = document.createElement("label");
+    colorToggle.append(customColors, " Use custom colors");
+    details.append(colorToggle);
+    const primary = addField("color", f.color, "Primary color");
+    const secondary = addField("color2", f.color2, "Secondary color");
+    const ring = addField("ring_thickness", f.ring_thickness, "Ring thickness (px)");
+    const bars = addField("mb_bars", f.mb_bars, "Bars count (2–5)");
+    const ticks = addField("mb_ticks", f.mb_ticks, "Target ticks per bar (8–40)");
+    const easing = addField("ease", f.ease, "Progress easing");
+    let letters, betweenLetters, nested;
+    if (allowLetters) {
+      letters = addField("letters_n", f.letters_n, "Letters (count)");
+      betweenLetters = addField("lettersSubanimation", f.lettersSubanimation, "Progress between letters");
+      const nestedContainer = document.createElement("div");
+      nestedContainer.id = `${container.id}-betweenLetters`;
+      nestedContainer.className = "subanimation-options";
+      betweenLetters.append(nestedContainer);
+      nested = createSubanimationEditor(nestedContainer, fields.lettersSubanimation);
+    }
+
+    function refresh() {
+      const style = picker.value;
+      const hasLetters = style === "letters" || style === "pro";
+      const styleName = picker.selectedOptions[0]?.textContent;
+      summary.textContent = `${styleName} settings`;
+      details.hidden = style === "none";
+      primary.hidden = !customColors.checked;
+      secondary.hidden = !customColors.checked || !["color", "pro"].includes(style);
+      ring.hidden = style !== "ring";
+      bars.hidden = ticks.hidden = !["multibar", "pro"].includes(style);
+      easing.hidden = !["bar", "ring", "pie", "color", "pro"].includes(style);
+      if (letters) letters.hidden = betweenLetters.hidden = !hasLetters;
+    }
+    customColors.addEventListener("change", refresh);
+    picker.addEventListener("change", refresh);
+
+    return {
+      load(settings, defaults) {
+        customColors.checked = !!settings?.color;
+        fields.color.value = settings?.color ?? defaults.color ?? "#6c7bff";
+        fields.color2.value = settings?.color2 ?? defaults.color2 ?? fields.color.value;
+        fields.ring_thickness.value = settings?.ring_thickness ?? defaults.ring_thickness ?? 5;
+        for (const key of ["mb_bars", "mb_ticks"]) {
+          fields[key].value = (settings ? settings[key] : defaults[key]) ?? "";
+        }
+        fields.ease.value = settings?.ease ?? "linear";
+        if (nested) {
+          fields.letters_n.value = settings?.letters_n ?? "";
+          fields.lettersSubanimation.value = normalizeSubanimation(settings?.lettersSubanimation ?? defaults.lettersSubanimation);
+          nested.load(settings?.lettersSubanimationSettings, { color: fields.color.value, color2: fields.color2.value });
+        }
+        details.open = false;
+        refresh();
+      },
+      read() {
+        const result = {};
+        if (customColors.checked) {
+          result.color = fields.color.value;
+          result.color2 = fields.color2.value;
+        }
+        for (const key of ["ring_thickness", "mb_bars", "mb_ticks", "letters_n"]) {
+          const input = fields[key];
+          if (input) result[key] = input.value === "" ? null : clamp(Math.round(+input.value), +input.min, +input.max);
+        }
+        result.ease = fields.ease.value;
+        if (nested) {
+          result.lettersSubanimation = fields.lettersSubanimation.value;
+          result.lettersSubanimationSettings = nested.read();
+        }
+        return result;
+      }
+    };
+  }
+
+  const wheelCountdownPicker = $("#wheelCountdown");
+  const wheelCountdownEditor = createSubanimationEditor($("#wheelCountdownOptions"), wheelCountdownPicker, true);
+  const lettersSubanimationEditor = createSubanimationEditor($("#lettersSubanimationOptions"), f.lettersSubanimation);
 
   let hasTimerFullscreenOverride = false;
 
@@ -3207,6 +3309,7 @@
       format: template?.format || (draftUnits === "custom" ? getDefaultCustomFormat() : "{HH}:{mm}:{ss}"),
       ring_thickness: template?.ring_thickness ?? 10, ease: template?.ease || "linear", tick: template?.tick ?? 100, ms: template?.ms || "off",
       dotsCount: template?.dotsCount ?? 60, mb_bars: template?.mb_bars ?? null, mb_ticks: template?.mb_ticks ?? null, letters_n: template?.letters_n ?? null, lettersSubanimation: template?.lettersSubanimation,
+      lettersSubanimationSettings: template?.lettersSubanimationSettings,
       triggers: template?.triggers || [], doneSoundDataUrl: template?.doneSoundDataUrl || null, doneTts: template?.doneTts || "", prestigeLevel:0,
       smartMethod: "manifold", smartUrl: ""
     };
@@ -3233,6 +3336,15 @@
     f.ring_thickness.value=draft.ring_thickness??10; f.ease.value=draft.ease||"linear"; f.tick.value=draft.tick??100; f.ms.value=draft.ms||"off";
     f.mb_bars.value = draft.mb_bars ?? ""; f.mb_ticks.value = draft.mb_ticks ?? ""; if (f.letters_n) f.letters_n.value = draft.letters_n ?? "";
     f.lettersSubanimation.value = normalizeSubanimation(draft.lettersSubanimation);
+    lettersSubanimationEditor.load(draft.lettersSubanimationSettings, {
+      color: f.color.value, color2: f.color2.value, ring_thickness: Math.min(5, +f.ring_thickness.value),
+      mb_bars: draft.mb_bars, mb_ticks: draft.mb_ticks
+    });
+    wheelCountdownPicker.value = draft.wheel?.countdown || "bar";
+    if (!wheelCountdownPicker.value) wheelCountdownPicker.value = "bar";
+    wheelCountdownEditor.load(draft.wheel?.countdownSettings, {
+      color: f.color.value, color2: f.color2.value, lettersSubanimation: draft.wheel ? "none" : "bar"
+    });
     if (f.style) {
       lastStyleSelection = f.style.value;
       if (!userCanUseProMode() && f.style.value === "pro") {
@@ -3701,6 +3813,7 @@
       ease: f.ease.value, tick: +f.tick.value || 100, ms: f.ms.value,
       mb_bars: f.mb_bars.value? Math.max(2, Math.min(5, +f.mb_bars.value)) : null,
       lettersSubanimation: normalizeSubanimation(f.lettersSubanimation.value),
+      lettersSubanimationSettings: lettersSubanimationEditor.read(),
       letters_n: (f.letters_n && f.letters_n.value) ? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
       mb_ticks: f.mb_ticks.value? Math.max(8, Math.min(40, +f.mb_ticks.value)) : null,
       triggers, doneSoundDataUrl:sound, doneTts: f.doneTts.value||""
@@ -3787,7 +3900,9 @@
       if (!canUseWheel() || !wheelEditor) return;
       try {
         const wheelId = existing?.id || uid("t_");
+        const countdownSettings = wheelCountdownEditor.read();
         const wheel = await wheelEditor.save(existing, wheelId);
+        wheel.countdownSettings = countdownSettings;
         const record = {
           ...existing, id: wheelId, name: f.name.value.trim() || "Wheel timer",
           style: "wheel", mode: "datetime", start: wheel.startedAt, targetMs: wheel.cutoff,
@@ -3841,6 +3956,7 @@
       mb_bars: f.mb_bars.value? Math.max(2, Math.min(5, +f.mb_bars.value)) : null,
       mb_ticks: f.mb_ticks.value? Math.max(8, Math.min(40, +f.mb_ticks.value)) : null,
       lettersSubanimation: normalizeSubanimation(f.lettersSubanimation.value),
+      lettersSubanimationSettings: lettersSubanimationEditor.read(),
       letters_n: f.letters_n.value? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
       loopConfig,
       loopCount: existing?.loopCount ?? 0
@@ -4595,7 +4711,11 @@
 
     if (showSubanimation){
       const intoFrame = elapsed % frameMs;
-      drawSubanimation(cvs, t, intoFrame / frameMs, subanimation, frameMs);
+      const settings = subanimationAppearance(t, {
+        ring_thickness: Math.min(5, t.ring_thickness || 5), mb_bars: t.mb_bars, mb_ticks: t.mb_ticks,
+        ...t.lettersSubanimationSettings
+      });
+      drawSubanimation(cvs, settings, intoFrame / frameMs, subanimation, frameMs);
       ctx.font = `600 ${captionSize}px system-ui`;
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
@@ -4615,6 +4735,10 @@
       : Math.max(1, Math.round(Math.min(cvs.width, cvs.height) * .22));
   }
 
+  function subanimationAppearance(parent, settings) {
+    return { color: parent.color || "#6c7bff", color2: parent.color2, ...settings };
+  }
+
   const subanimationCanvases = new WeakMap();
   function drawSubanimation(cvs, t, phase, style, duration) {
     style = normalizeSubanimation(style);
@@ -4626,30 +4750,19 @@
     const pad = Math.max(10 * dpr, Math.round(width * .04));
     const y = height - barH - 10 * dpr;
     const available = Math.max(0, width - pad * 2);
-    if (style === "bar" || style === "color") {
-      ctx.fillStyle = "rgba(255,255,255,.10)";
-      ctx.fillRect(pad, y, available, barH);
-      ctx.fillStyle = style === "color" ? currentAccentColor({ ...t, style }, phase).css : t.color || "#6c7bff";
-      ctx.fillRect(pad, y, available * (style === "color" ? 1 : phase), barH);
-      return;
-    }
+    const innerWidth = Math.round(style === "ring" || style === "pie" ? Math.min(available, barH) : available);
+    if (!innerWidth || y < 0) return;
     let inner = subanimationCanvases.get(cvs);
     if (!inner) {
       inner = document.createElement("canvas");
       subanimationCanvases.set(cvs, inner);
     }
-    const size = barH;
-    const innerWidth = ["multibar", "pro"].includes(style) ? Math.round(available) : size;
-    if (inner.width !== innerWidth || inner.height !== size) {
+    if (inner.width !== innerWidth || inner.height !== barH) {
       inner.width = innerWidth;
-      inner.height = size;
+      inner.height = barH;
     }
     inner.getContext("2d").clearRect(0, 0, inner.width, inner.height);
-    if (inner.width <= 32 * dpr || inner.height <= 32 * dpr) return;
-    if (style === "ring") drawRing(inner, { ...t, ring_thickness: Math.min(5, t.ring_thickness || 5) }, phase);
-    if (style === "pie") drawPie(inner, t, phase);
-    if (style === "multibar") drawMultiBar(inner, t, phase);
-    if (style === "pro") drawCountdownStyle(inner, t, phase, duration, "pro", false);
+    drawCountdownStyle(inner, t, phase, duration, style, false);
     ctx.drawImage(inner, (width - inner.width) / 2, y);
   }
   
@@ -4664,22 +4777,28 @@
     }
     cvs.getContext("2d").clearRect(0, 0, width, height);
     const phase = clamp(1 - remaining / duration, 0, 1);
-    drawCountdownStyle(cvs, timer, phase, duration, style, true);
+    const settings = subanimationAppearance(timer, timer.wheel?.countdownSettings);
+    drawCountdownStyle(cvs, settings, phase, duration, style, true);
   }
 
-  function drawCountdownStyle(cvs, timer, phase, duration, style, allowLetters) {
+  function drawCountdownStyle(cvs, settings, phase, duration, style, allowLetters) {
     const ctx = cvs.getContext("2d");
     const { width, height } = cvs;
-    const color = timer.color || "#6c7bff";
-    const model = { color, color2: timer.color2, total0: duration, ring_thickness: 5 };
-    if (style === "ring") return drawRing(cvs, model, phase);
-    if (style === "pie") return drawPie(cvs, model, phase);
-    if (style === "multibar") return drawMultiBar(cvs, model, phase);
+    const dpr = window.devicePixelRatio || 1;
+    const ease = Object.hasOwn(easings, settings.ease) ? easings[settings.ease] : easings.linear;
+    const color = settings.color;
+    if (style === "ring") {
+      const ring_thickness = Math.min(settings.ring_thickness || 5, Math.min(width, height) / (3 * dpr));
+      return drawRing(cvs, { color, ring_thickness }, ease(phase));
+    }
+    if (style === "pie") return drawPie(cvs, { color }, ease(phase));
+    if (style === "multibar") return drawMultiBar(cvs, { ...settings, total0: duration }, phase);
 
     if (style === "pro") {
       const parts = PRO_SPLIT_STYLES.filter(part => allowLetters || part !== "letters");
       const gap = Math.min(8, Math.floor(width / 24));
       const column = Math.floor((width - gap * (parts.length - 1)) / parts.length);
+      if (column < 1) return;
       let panel = subanimationCanvases.get(cvs);
       if (!panel) {
         panel = document.createElement("canvas");
@@ -4692,37 +4811,47 @@
       for (const [index, part] of parts.entries()) {
         const panelContext = panel.getContext("2d");
         panelContext.clearRect(0, 0, column, height);
-        drawCountdownStyle(panel, model, phase, duration, part, allowLetters);
+        drawCountdownStyle(panel, settings, phase, duration, part, allowLetters);
         ctx.drawImage(panel, index * (column + gap), 0);
       }
       return;
     }
 
     if (style === "letters") {
-      const plan = planLetters(duration);
-      ctx.font = `700 ${Math.max(1, Math.min(height * .7, width / plan.n))}px monospace`;
+      const plan = planLetters(duration, settings.letters_n);
+      const frame = phase * plan.frames;
+      const nestedStyle = normalizeSubanimation(settings.lettersSubanimation ?? "none");
+      const showNested = plan.frameMs > 1000 && phase < 1 && nestedStyle !== "none";
+      const letterHeight = showNested ? height - subanimationHeight(cvs, nestedStyle) - 12 * dpr : height;
+      ctx.font = `700 ${Math.max(1, Math.min(letterHeight * .7, width / plan.n))}px monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = color;
-      ctx.fillText(lettersFromIndex(Math.floor(phase * plan.frames), plan.n), width / 2, height / 2, width);
+      ctx.fillText(lettersFromIndex(Math.floor(frame), plan.n), width / 2, Math.max(0, letterHeight) / 2, width);
+      if (showNested) {
+        const nestedSettings = subanimationAppearance(settings, settings.lettersSubanimationSettings);
+        drawSubanimation(cvs, nestedSettings, frame % 1, nestedStyle, plan.frameMs);
+      }
       return;
     }
 
     ctx.fillStyle = "rgba(255,255,255,.12)";
     ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = style === "color" ? currentAccentColor({ ...model, style }, phase).css : color;
-    ctx.fillRect(0, 0, style === "color" ? width : width * phase, height);
+    const progress = ease(phase);
+    ctx.fillStyle = style === "color" ? currentAccentColor({ ...settings, style }, progress).css : color;
+    ctx.fillRect(0, 0, style === "color" ? width : width * progress, height);
   }
 
   function drawPie(cvs,t,phase=null){
-    const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h); const cx=w/2, cy=h/2; const R=size/2-4*dpr;
+    const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h); const cx=w/2, cy=h/2; const R=Math.max(0, size/2-4*dpr);
     const p=phase ?? visualProgress(t); const start=-Math.PI/2; const end=start+p*Math.PI*2;
     ctx.fillStyle='rgba(255,255,255,.06)'; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
     ctx.fillStyle=t.color; ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,R,start,end); ctx.closePath(); ctx.fill();
   }
 
   function drawMultiBar(cvs,t,phase=null){
-    const ctx=cvs.getContext('2d'); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const pad=16*dpr;
+    const ctx=cvs.getContext('2d'); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1;
+    const pad = phase === null ? 16*dpr : Math.min(16*dpr, Math.min(w, h) * .15);
     const plan = t.mb_plan || planMultiBar(Math.max(1000, t.total0 || baseTotal(t)), t.mb_bars||null, t.mb_ticks||null);
     const bars = plan.bars, ticks = plan.ticks, dt = plan.dtMs;
     const areaW = Math.max(0, w - pad*2);
@@ -5370,6 +5499,10 @@
       f.ms.value = template.ms || "off";
       f.lettersSubanimation.value = normalizeSubanimation(template.lettersSubanimation);
       for (const key of ["mb_bars", "mb_ticks", "letters_n"]) f[key].value = template[key] ?? "";
+      lettersSubanimationEditor.load(template.lettersSubanimationSettings, {
+        color: f.color.value, color2: f.color2.value, ring_thickness: Math.min(5, +f.ring_thickness.value),
+        mb_bars: template.mb_bars, mb_ticks: template.mb_ticks
+      });
       f.style.dispatchEvent(new Event("change"));
       f.units.dispatchEvent(new Event("change"));
     }
