@@ -100,7 +100,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(wheelStyles, ['bar', 'ring', 'pie', 'multibar', 'letters', 'color', 'pro', 'none']);
     const letterStyles = await page.locator('#f_lettersSubanimation option').evaluateAll(options => options.map(option => option.value));
     assert.deepEqual(letterStyles, ['bar', 'ring', 'pie', 'multibar', 'color', 'pro', 'none']);
-    await page.locator('#wheelInterval').fill('3');
+    await page.locator('#wheelInterval').fill('5');
     await page.locator('#wheelForecast').fill(JSON.stringify({
       version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 30
     }));
