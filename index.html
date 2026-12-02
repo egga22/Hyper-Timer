@@ -200,6 +200,31 @@
           <div id="wheelRssSettings" hidden>
             <div class="field"><label for="wheelRssUrl">Feed URL</label><input type="url" id="wheelRssUrl" placeholder="https://example.com/feed.xml" maxlength="2048"></div>
             <div class="field"><label for="wheelRssTitle">Title contains (optional)</label><input id="wheelRssTitle" type="text" maxlength="200"></div>
+            <div class="field"><label for="wheelRssSources">Additional feed URLs (one per line)</label><textarea id="wheelRssSources" rows="2" maxlength="8196"></textarea></div>
+            <details>
+              <summary>Advanced RSS rules</summary>
+              <div class="field"><label for="wheelRssRequired">Required keywords or phrases (one per line)</label><textarea id="wheelRssRequired" rows="3" maxlength="2020"></textarea></div>
+              <div class="field"><label for="wheelRssExcluded">Excluded keywords or phrases (one per line)</label><textarea id="wheelRssExcluded" rows="3" maxlength="2020"></textarea></div>
+              <div class="field"><label for="wheelRssMode">Required keyword matching</label><select id="wheelRssMode"><option value="all">All required keywords</option><option value="any">Any required keyword</option></select></div>
+              <div class="field"><label for="wheelRssScope">Search in</label><select id="wheelRssScope"><option value="title">Title</option><option value="text">Title and description</option></select></div>
+              <label><input id="wheelRssWhole" type="checkbox"> Match whole words and phrases</label>
+              <label><input id="wheelRssDated" type="checkbox"> Require a publication date</label>
+            </details>
+            <details>
+              <summary>OpenAI verification</summary>
+              <label><input id="wheelRssAi" type="checkbox"> Verify matching entries before resolving</label>
+              <div id="wheelRssAiSettings" hidden>
+                <div class="field"><label for="wheelRssModel">OpenAI model ID</label><input id="wheelRssModel" list="wheelRssModels" maxlength="100" placeholder="gpt-4.1-mini"><datalist id="wheelRssModels"><option value="gpt-4.1-mini"><option value="gpt-4o-mini"></datalist></div>
+                <div class="field"><label for="wheelRssPrompt">What must the entry confirm?</label><textarea id="wheelRssPrompt" rows="4" maxlength="4000"></textarea></div>
+                <div class="field" id="wheelRssCredential">
+                  <label for="wheelRssKey">OpenAI API key for this browser tab</label><input id="wheelRssKey" type="password" autocomplete="off" maxlength="512">
+                  <button type="button" class="btn" id="wheelRssUseKey">Use key in this tab</button>
+                  <button type="button" class="btn" id="wheelRssForgetKey">Forget key</button>
+                </div>
+                <p class="note" id="wheelRssKeyStatus"></p>
+                <p class="note">Matching titles and descriptions are sent to OpenAI and API charges may apply. Test feed also checks up to five current matches when verification is enabled.</p>
+              </div>
+            </details>
             <p class="note">Wheel checks the feed at scheduled spins. Entries already in the feed when monitoring starts are ignored.</p>
             <button type="button" class="btn" id="wheelTestFeed">Test feed</button>
             <p id="wheelRssStatus" role="status"></p>
@@ -729,6 +754,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=13" defer></script>
-<script src="script.js?v=15" defer></script>
+<script src="script.js?v=16" defer></script>
 </body>
 </html>

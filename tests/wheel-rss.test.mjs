@@ -66,3 +66,50 @@ test('feed routes require a Wheel role, validate URLs, and share recent snapshot
   })).json(), { earliest: null });
   assert.equal(reads, 1);
 });
+
+test('advanced RSS combines feeds, applies keyword rules, and resolves only approved entries', async () => {
+  const at = Date.now() - 60_000;
+  const feed = (...items) => parseFeed(rss(items.map(([id, title, description, dated = true]) =>
+    '<item><guid>' + id + '</guid><title>' + title + '</title><description>' + description +
+    '</description>' + (dated ? '<pubDate>' + new Date(at).toUTCString() + '</pubDate>' : '') + '</item>'
+  ).join('')));
+  const feeds = new Map([
+    ['a.example', feed(['id', 'Release rumor', 'Nintendo Switch'], ['b', 'Prerelease', 'Nintendo Switch'],
+      ['c', 'Release', 'Nintendo'], ['d', 'Release', 'Nintendo Switch', false], ['e', 'Release recap', 'Nintendo Switch'])],
+    ['b.example', feed(['id', 'Release confirmed', 'Nintendo Switch'])]
+  ]);
+  const app = new Hono();
+  const checked = [];
+  addWheelRss(app, {
+    pool: { query: async () => ({ rows: [{ role_original: 'Beta Tester' }] }) },
+    auth: { api: { getSession: async () => ({ user: { id: 'test' } }) } },
+    readFeed: async url => feeds.get(url.hostname),
+    verify: async (ai, candidates) => {
+      assert.equal(ai.model, 'gpt-4.1-mini');
+      checked.push(...candidates.map(entry => entry.title));
+      return new Set(candidates.flatMap((entry, index) => entry.title === 'Release confirmed' ? [index] : []));
+    }
+  });
+  const config = { url: 'https://a.example/feed', sources: ['https://b.example/feed'], title: '',
+    rules: { required: ['release', 'nintendo switch'], excluded: ['rumor'], scope: 'text', mode: 'all',
+      whole: true, dated: true } };
+  const call = (action, body = config, version = 'v2/') => app.request('/api/wheel/rss/' + version + action, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  assert.equal((await call('test', config, '')).status, 409);
+  const { baseline } = await (await call('validate')).json();
+  assert.equal(baseline.length, 6);
+  assert.equal(new Set(baseline).size, baseline.length);
+  const range = { ...config, baseline: baseline.slice(0, 1), since: at - 5000, cutoff: Date.now() };
+  const { matches } = await (await call('test')).json();
+  assert.deepEqual(matches.map(entry => entry.title).sort(), ['Release confirmed', 'Release recap']);
+  const any = { ...config, rules: { ...config.rules, mode: 'any' } };
+  assert.equal((await (await call('test', any)).json()).matches.length, 4);
+  const ai = { model: 'gpt-4.1-mini', prompt: 'Require official confirmation.' };
+  assert.equal((await call('matches', { ...range, ai })).status, 400);
+  const verified = { ...range, ai, apiKey: 'test-key-123456789' };
+  assert.deepEqual(await (await call('matches', verified)).json(), { earliest: Date.parse(new Date(at).toUTCString()) });
+  assert.deepEqual(checked.sort(), ['Release confirmed', 'Release recap']);
+  assert.deepEqual(await (await call('matches', { ...verified, baseline })).json(), { earliest: null });
+  assert.equal(checked.length, 2);
+});

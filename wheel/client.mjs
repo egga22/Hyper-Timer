@@ -11,6 +11,18 @@ const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
 const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
   : n > .99999999 && n < 1 ? '>99.999999%' : `${+(n * 100).toPrecision(5)}%`;
 const dateInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+const rssKeys = new Map();
+const lines = value => [...new Set(value.split('\n').map(line => line.trim()).filter(Boolean))];
+
+function feedRuleSettings(rss) {
+  if (!rss) return null;
+  const { url, title, sources, rules, ai } = rss;
+  return { url, title, sources, rules, ai };
+}
+
+function rssAction(action, feed) {
+  return (feed.sources || feed.rules || feed.ai ? 'rss/v2/' : 'rss/') + action;
+}
 
 async function wheelRequest(action, body) {
   if (!window.HyperTimerCloud?.configured) throw new Error('The cloud service is unavailable.');
@@ -208,7 +220,7 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const label = rssSelected ? '' : field('Label').value;
   const feed = rssSelected ? readFeedSettings() : null;
   if (!preview && !feed && !label) throw new Error('Connect Gmail and choose a label.');
-  const sameTrigger = feed ? settings?.rss?.url === feed.url && settings.rss.title === feed.title
+  const sameTrigger = feed ? JSON.stringify(feedRuleSettings(settings?.rss)) === JSON.stringify(feedRuleSettings(feed))
     : settings && !settings.rss && settings.label === label;
   const rss = sameTrigger && feed ? settings.rss : feed;
   const animation = {
@@ -236,12 +248,35 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
 }
 
 function readFeedSettings() {
-  const url = URL.parse(field('RssUrl').value.trim());
-  if (!url || url.protocol !== 'https:' || url.port || url.username || url.password) {
-    throw new Error('Enter a public HTTPS feed URL without credentials or a custom port.');
+  const urls = [field('RssUrl').value.trim(), ...lines(field('RssSources').value)].map(value => {
+    const url = URL.parse(value);
+    if (!url || url.protocol !== 'https:' || url.port || url.username || url.password || url.href.length > 2048) {
+      throw new Error('Enter public HTTPS feed URLs without credentials or custom ports.');
+    }
+    url.hash = '';
+    return url.href;
+  });
+  const [url, ...sources] = [...new Set(urls)];
+  if (sources.length > 4) throw new Error('Use up to five RSS feeds.');
+  const required = lines(field('RssRequired').value);
+  const excluded = lines(field('RssExcluded').value);
+  if ([required, excluded].some(list => list.length > 20 || list.some(term => term.length > 100))) {
+    throw new Error('Each keyword list supports up to 20 phrases of 100 characters each.');
   }
-  url.hash = '';
-  return { url: url.href, title: field('RssTitle').value.trim() };
+  const rules = { required, excluded, mode: field('RssMode').value, scope: field('RssScope').value,
+    whole: field('RssWhole').checked, dated: field('RssDated').checked };
+  const config = { url, title: field('RssTitle').value.trim() };
+  if (sources.length) config.sources = sources;
+  if (required.length || excluded.length || rules.mode !== 'all' || rules.scope !== 'title' || rules.whole || rules.dated) {
+    config.rules = rules;
+  }
+  if (field('RssAi').checked) {
+    const model = field('RssModel').value.trim() || 'gpt-4.1-mini';
+    const prompt = field('RssPrompt').value.trim();
+    if (!/^[\w.-]{1,100}$/.test(model) || !prompt) throw new Error('Enter an OpenAI model ID and verification prompt.');
+    config.ai = { model, prompt };
+  }
+  return config;
 }
 
 function makeWheelTemplate(config) {
@@ -249,7 +284,7 @@ function makeWheelTemplate(config) {
   return {
     referenceTime: startedAt, cutoffAfter: cutoff - startedAt, model, interval, schedule,
     animation, colors, minimums, countdown, countdownSettings,
-    rss: rss ? { url: rss.url, title: rss.title } : null
+    rss: feedRuleSettings(rss)
   };
 }
 
@@ -295,6 +330,28 @@ export function setupEditor() {
     if (!rss && !isTemplateEditor && !field('Label').options.length) void loadLabels(editing?.wheel?.label);
   }
   field('TriggerType').onchange = updateTrigger;
+  const updateAi = () => { field('RssAiSettings').hidden = !field('RssAi').checked; };
+  field('RssAi').onchange = updateAi;
+  const editorKey = () => field('RssKey').value.trim() || rssKeys.get(owner);
+  function updateKeyStatus() {
+    field('RssKeyStatus').textContent = rssKeys.has(owner) ? 'An API key is available in this tab.' :
+      'Enter the key each time you reload or open a new tab.';
+  }
+  function useKey(apiKey) {
+    if (!/^[\w-]{16,512}$/.test(apiKey || '')) throw new Error('Enter an OpenAI API key.');
+    rssKeys.set(owner, apiKey);
+    field('RssKey').value = '';
+    updateKeyStatus();
+  }
+  field('RssUseKey').onclick = () => {
+    try { useKey(editorKey()); }
+    catch (error) { field('RssKeyStatus').textContent = error.message; }
+  };
+  field('RssForgetKey').onclick = () => {
+    rssKeys.delete(owner);
+    field('RssKey').value = '';
+    updateKeyStatus();
+  };
   field('TestFeed').onclick = async () => {
     const button = field('TestFeed');
     const status = field('RssStatus');
@@ -303,13 +360,15 @@ export function setupEditor() {
     list.replaceChildren();
     status.textContent = 'Checking the feed…';
     try {
-      const { matches } = await wheelRequest('rss/test', readFeedSettings());
+      const feed = readFeedSettings();
+      const { matches } = await wheelRequest(rssAction('test', feed), { ...feed, apiKey: feed.ai ? editorKey() : undefined });
       list.replaceChildren(...matches.map(match => {
         const item = document.createElement('li');
-        item.textContent = match.title || 'Untitled entry';
+        item.textContent = [match.title || 'Untitled entry', match.source,
+          match.approved === undefined ? '' : match.approved ? 'AI approved' : 'AI rejected'].filter(Boolean).join(' · ');
         return item;
       }));
-      status.textContent = matches.length ? 'Matching entries currently in the feed' : 'The feed works. No current entries match.';
+      status.textContent = matches.length ? 'Entries matching the RSS rules' : 'No current entries match the RSS rules.';
     } catch (error) { status.textContent = error.message; }
     finally { button.disabled = false; }
   };
@@ -410,6 +469,20 @@ export function setupEditor() {
       field('TriggerType').value = settings?.rss ? 'rss' : 'gmail';
       field('RssUrl').value = settings?.rss?.url || '';
       field('RssTitle').value = settings?.rss?.title || '';
+      field('RssSources').value = (settings?.rss?.sources || []).join('\n');
+      field('RssRequired').value = (settings?.rss?.rules?.required || []).join('\n');
+      field('RssExcluded').value = (settings?.rss?.rules?.excluded || []).join('\n');
+      field('RssMode').value = settings?.rss?.rules?.mode || 'all';
+      field('RssScope').value = settings?.rss?.rules?.scope || 'title';
+      field('RssWhole').checked = !!settings?.rss?.rules?.whole;
+      field('RssDated').checked = !!settings?.rss?.rules?.dated;
+      field('RssAi').checked = !!settings?.rss?.ai;
+      field('RssModel').value = settings?.rss?.ai?.model || 'gpt-4.1-mini';
+      field('RssPrompt').value = settings?.rss?.ai?.prompt || '';
+      field('RssKey').value = '';
+      field('RssCredential').hidden = editingTemplate;
+      updateKeyStatus();
+      updateAi();
       field('RssStatus').textContent = '';
       field('RssMatches').replaceChildren();
       updateTrigger();
@@ -420,12 +493,15 @@ export function setupEditor() {
     },
     async save(timer, id) {
       const config = readEditor(timer, false, { templateDefaults });
+      const apiKey = config.rss?.ai ? editorKey() : undefined;
+      if (config.rss?.ai && !/^[\w-]{16,512}$/.test(apiKey || '')) throw new Error('Enter an OpenAI API key to enable RSS verification in this tab.');
       if (config.rss) {
         if (!Array.isArray(config.rss.baseline)) {
-          const { baseline } = await wheelRequest('rss/validate', config.rss);
+          const { baseline } = await wheelRequest(rssAction('validate', config.rss), config.rss);
           config.rss.baseline = baseline;
         }
       } else await wheelRequest('validate', { label: config.label });
+      if (apiKey) useKey(apiKey);
       const originalMinimums = timer?.wheel?.minimums;
       if (!originalMinimums) {
         localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
@@ -451,7 +527,7 @@ function getRun(timer, user) {
   if (!run) {
     let stored;
     try { stored = JSON.parse(localStorage.getItem(id)); } catch {}
-    run = { id, stored, retryAt: 0, pending: false };
+    run = { id, user, stored, retryAt: 0, pending: false };
     runs.set(id, run);
   }
   const original = timer.wheel;
@@ -496,7 +572,8 @@ async function collectDue(run, now) {
     const range = { since: config.startedAt, cutoff: config.cutoff };
     let earliest = run.stored.rssMatchAt ?? null;
     if (config.rss && earliest === null) {
-      ({ earliest } = await wheelRequest('rss/matches', { ...config.rss, ...range }));
+      ({ earliest } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range,
+        apiKey: config.rss.ai ? rssKeys.get(run.user) : undefined }));
     } else if (!config.rss) {
       ({ earliest } = await wheelRequest('matches', { label: config.label, ...range }));
     }
