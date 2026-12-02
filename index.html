@@ -7,7 +7,7 @@
 <meta name="description" content="Create, customize, save, and sync visual countdown timers with flexible animations, templates, and reminders.">
 <meta name="theme-color" content="#0b0c10">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 <meta name="monetag" content="4e9d8a6d19bcad979780de872b343dd3">
 </head>
 <body>
@@ -60,6 +60,7 @@
             <option value="duration">Duration</option>
             <option value="datetime">End date & time</option>
             <option value="smart">Smart</option>
+            <option value="chance" hidden disabled>Chance</option>
           </select>
         </div>
         <div class="field">
@@ -71,7 +72,7 @@
             <option value="pie">Pie</option>
             <option value="multibar">Multi Bar</option>
             <option value="letters">Letters</option>
-            <option value="wheel" hidden disabled>Wheel (experimental)</option>
+            <option value="wheel" hidden disabled>Wheel</option>
             <option value="color">Color</option>
             <option value="pro">Pro Mode (Split)</option>
           </select>
@@ -114,75 +115,9 @@
         <input id="f_startPct" type="number" min="0" max="100" step="0.1" placeholder="e.g., 35">
         <div class="note">If set (and no start date), we back-compute a virtual start so progress equals this % right now.</div>
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label for="f_color">Primary color</label>
-          <input id="f_color" type="color" value="#6c7bff">
-        </div>
-        <div class="field">
-          <label for="f_units">Units display</label>
-          <select id="f_units">
-            <option value="auto">Auto</option>
-            <option value="autopct">Auto with percentage</option>
-            <option value="d">Days only</option>
-            <option value="dhm">Days + hours + minutes</option>
-            <option value="hms">Hours:Minutes:Seconds</option>
-            <option value="ms">Minutes:Seconds</option>
-            <option value="s">Seconds only</option>
-            <option value="custom">Custom format…</option>
-          </select>
-        </div>
-      </div>
-      <div class="note" id="timerTemplateStaged" role="status" hidden></div>
-      <div id="color2Field" class="field invisible">
-        <label for="f_color2">Secondary color</label>
-        <input id="f_color2" type="color" value="#ff6c7b">
-        <div class="note">Used for the Color animation style.</div>
-      </div>
-      <div id="customFormatRow" class="field invisible">
-        <label for="f_format">Custom time format</label>
-        <input id="f_format" type="text" placeholder="{HH}:{mm}:{ss}">
-        <div class="note">Tokens: {DD},{HH},{mm},{ss},{ms3},{totalD},{totalH},{totalm},{totals},{name},{percent}</div>
-      </div>
-      <details>
-        <summary>Advanced visuals</summary>
-        <div class="field-row">
-          <div class="field">
-            <label for="f_mb_bars">Multi‑bar: Bars count (2–5)</label>
-            <input id="f_mb_bars" type="number" min="2" max="5" placeholder="auto">
-          </div>
-          <div class="field">
-            <label for="f_mb_ticks">Multi‑bar: Target ticks per bar (8–40)</label>
-            <input id="f_mb_ticks" type="number" min="8" max="40" placeholder="~20">
-          </div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label for="f_ring_thickness">Ring thickness (px)</label>
-            <input id="f_ring_thickness" type="number" min="4" max="40" value="10">
-          </div>
-          <div class="field">
-            <label for="f_ease">Progress easing</label>
-            <select id="f_ease"><option>linear</option><option>easeOut</option><option>easeInOut</option></select>
-          </div>
-        </div>
-        <div class="field">
-          <label for="f_tick">Tick rate (ms)</label>
-          <input id="f_tick" type="number" min="16" value="100">
-        </div>
-        <div class="field invisible" id="lettersSettings">
-          <label for="f_letters_n">Letters (count)</label>
-          <input id="f_letters_n" type="number" min="1" max="7" placeholder="Auto (leave blank)">
-          <div class="note" id="lettersPreview">Frames: — • Frame length: —</div>
-        </div>
-        <div class="field">
-          <label for="f_ms">Show milliseconds</label>
-          <select id="f_ms"><option value="off">Off</option><option value="on">On</option></select>
-        </div>
-      </details>
       <div id="wheelEditor" hidden>
         <details id="wheelTriggerSettings" open>
-          <summary>Wheel end trigger</summary>
+          <summary>End trigger</summary>
           <div class="field">
             <label for="wheelTriggerType">Trigger source</label>
             <select id="wheelTriggerType"><option value="gmail">Gmail label</option><option value="rss">RSS or Atom feed</option></select>
@@ -230,14 +165,79 @@
             <p id="wheelRssStatus" role="status"></p>
             <ul id="wheelRssMatches"></ul>
           </div>
-        </details>
-        <details open>
-          <summary>Forecast and cutoff</summary>
           <div class="field"><label for="wheelCutoff">Stop waiting at</label><input id="wheelCutoff" type="datetime-local" step="1"></div>
           <div class="field"><label for="wheelForecast">Forecast JSON</label><textarea id="wheelForecast" rows="6"></textarea></div>
           <input id="wheelForecastFile" type="file" accept=".json,application/json" aria-label="Upload Wheel forecast">
           <a href="./docs/wheel-forecast.md" target="_blank" rel="noopener">Forecast format for AI agents</a>
         </details>
+        <p id="wheelEditorStatus" role="status"></p>
+      </div>
+      <div class="field-row">
+        <div class="field" data-visual-field="f_color">
+          <label for="f_color">Primary color</label>
+          <input id="f_color" type="color" value="#6c7bff">
+        </div>
+        <div class="field" data-visual-field="f_units">
+          <label for="f_units">Units display</label>
+          <select id="f_units">
+            <option value="auto">Auto</option>
+            <option value="autopct">Auto with percentage</option>
+            <option value="d">Days only</option>
+            <option value="dhm">Days + hours + minutes</option>
+            <option value="hms">Hours:Minutes:Seconds</option>
+            <option value="ms">Minutes:Seconds</option>
+            <option value="s">Seconds only</option>
+            <option value="custom">Custom format…</option>
+          </select>
+        </div>
+      </div>
+      <div class="note" id="timerTemplateStaged" role="status" hidden></div>
+      <div id="color2Field" class="field invisible">
+        <label for="f_color2">Secondary color</label>
+        <input id="f_color2" type="color" value="#ff6c7b">
+        <div class="note">Used for the Color animation style.</div>
+      </div>
+      <div id="customFormatRow" class="field invisible">
+        <label for="f_format">Custom time format</label>
+        <input id="f_format" type="text" placeholder="{HH}:{mm}:{ss}">
+        <div class="note">Tokens: {DD},{HH},{mm},{ss},{ms3},{totalD},{totalH},{totalm},{totals},{name},{percent}</div>
+      </div>
+      <details id="advancedVisuals">
+        <summary>Advanced visuals</summary>
+        <div class="field-row">
+          <div class="field" data-visual-field="f_mb_bars">
+            <label for="f_mb_bars">Multi‑bar: Bars count (2–5)</label>
+            <input id="f_mb_bars" type="number" min="2" max="5" placeholder="auto">
+          </div>
+          <div class="field" data-visual-field="f_mb_ticks">
+            <label for="f_mb_ticks">Multi‑bar: Target ticks per bar (8–40)</label>
+            <input id="f_mb_ticks" type="number" min="8" max="40" placeholder="~20">
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field" data-visual-field="f_ring_thickness">
+            <label for="f_ring_thickness">Ring thickness (px)</label>
+            <input id="f_ring_thickness" type="number" min="4" max="40" value="10">
+          </div>
+          <div class="field" data-visual-field="f_ease">
+            <label for="f_ease">Progress easing</label>
+            <select id="f_ease"><option>linear</option><option>easeOut</option><option>easeInOut</option></select>
+          </div>
+        </div>
+        <div class="field" data-visual-field="f_tick">
+          <label for="f_tick">Tick rate (ms)</label>
+          <input id="f_tick" type="number" min="16" value="100">
+        </div>
+        <div class="field invisible" id="lettersSettings">
+          <label for="f_letters_n">Letters (count)</label>
+          <input id="f_letters_n" type="number" min="1" max="7" placeholder="Auto (leave blank)">
+          <div class="note" id="lettersPreview">Frames: — • Frame length: —</div>
+        </div>
+        <div class="field" data-visual-field="f_ms">
+          <label for="f_ms">Show milliseconds</label>
+          <select id="f_ms"><option value="off">Off</option><option value="on">On</option></select>
+        </div>
+        <div id="wheelVisuals" hidden>
         <details open>
           <summary>Spin schedule</summary>
           <div class="field"><label for="wheelInterval">Default interval in seconds</label><input id="wheelInterval" type="number" step=".001" min=".001" value="3600"></div>
@@ -276,9 +276,9 @@
           <div id="wheelWedgePreview" class="wheel-stack"></div>
         </details>
         <button type="button" class="btn" id="wheelValidate">Preview schedule and spin</button>
-        <p id="wheelEditorStatus" role="status"></p>
         <div id="wheelEditorPreview"></div>
-      </div>
+        </div>
+      </details>
       <details id="lettersSubanimationSettings" class="invisible">
         <summary>Letters subanimation</summary>
         <div class="field">
@@ -296,7 +296,7 @@
         <div id="lettersSubanimationOptions"></div>
         <div class="note">Shown when the rightmost letter takes more than one second to update.</div>
       </details>
-      <details open>
+      <details id="timerTriggers" open>
         <summary>Triggers (Sound & TTS)</summary>
         <div id="trList" class="field" style="gap:10px"></div>
         <div class="tr-actions">
@@ -306,7 +306,7 @@
         </div>
         <div class="note">Intervals are aligned to elapsed multiples. Web cannot duck other apps’ volume; Android app will use Audio Focus.</div>
       </details>
-      <details>
+      <details id="timerCompletion">
         <summary>Completion</summary>
         <div class="field-row">
           <div class="field">
@@ -781,6 +781,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=16" defer></script>
-<script src="script.js?v=20" defer></script>
+<script src="script.js?v=21" defer></script>
 </body>
 </html>

@@ -85,7 +85,8 @@ const assert = require('node:assert/strict');
     await page.goto('https://hypertimer.test');
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Owner'));
     await page.locator('#addBtn').click();
-    await page.locator('#f_style').selectOption('wheel');
+    await page.locator('#f_mode').selectOption('chance');
+    await page.locator('#advancedVisuals > summary').click();
     await page.locator('#wheelLabel option[value="Label_1"]').waitFor({ state: 'attached' });
     await page.locator('#wheelLabel').selectOption('Label_1');
     const wheelStyles = await page.locator('#wheelCountdown option').evaluateAll(options => options.map(option => option.value));
@@ -200,13 +201,15 @@ const assert = require('node:assert/strict');
 
     await page.locator('#addBtn').click();
     await page.locator('#f_name').fill('Letter countdown');
-    await page.locator('#f_style').selectOption('wheel');
+    await page.locator('#f_mode').selectOption('chance');
+    await page.locator('#advancedVisuals > summary').click();
     await page.locator('#wheelLabel option[value="Label_1"]').waitFor({ state: 'attached' });
     await page.locator('#wheelLabel').selectOption('Label_1');
     await page.locator('#wheelInterval').fill('3600');
     await page.locator('#wheelForecast').fill(JSON.stringify({
       version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: .1
     }));
+    await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
     await page.locator('#wheelCountdown').evaluate(picker => { picker.closest('details').open = true; });
     await page.locator('#wheelCountdown').selectOption('letters');
     await page.locator('#wheelCountdownOptions > details > summary').click();
@@ -238,6 +241,7 @@ const assert = require('node:assert/strict');
     const wheelTemplate = page.locator('#templateLibrary .template-item').filter({ hasText: 'wheel' });
     await wheelTemplate.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.locator('#wheelGmailSettings').waitFor({ state: 'hidden' });
+    await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
     await page.locator('#wheelCountdown').evaluate(picker => { picker.closest('details').open = true; });
     assert.equal(await page.locator('#wheelInterval').inputValue(), '3600');
     assert.equal(await page.locator('#wheelCountdown').inputValue(), 'letters');
@@ -292,7 +296,8 @@ const assert = require('node:assert/strict');
 
     await page.locator('#addBtn').click();
     await page.locator('#f_name').fill('RSS countdown');
-    await page.locator('#f_style').selectOption('wheel');
+    await page.locator('#f_mode').selectOption('chance');
+    await page.locator('#advancedVisuals > summary').click();
     await page.locator('#wheelTriggerType').selectOption('rss');
     await page.locator('#wheelGmailSettings').waitFor({ state: 'hidden' });
     await page.locator('#wheelRssUrl').fill('https://example.com/feed.xml');

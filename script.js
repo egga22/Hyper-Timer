@@ -592,7 +592,7 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=15");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=16");
   function canUseWheel() {
     return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
   }
@@ -2688,7 +2688,7 @@
     const customOption = f.loopStartBehavior.querySelector('option[value="custom"]');
     customOption.disabled = !userCanAccessShortTermSchedule();
     $("#loopCustomStartFields").classList.toggle("invisible", f.loopStartBehavior.value !== "custom");
-    const calendarStartControlsHidden = f.mode.value === "duration" || shortTermCustomStartSelected();
+    const calendarStartControlsHidden = ["duration", "chance"].includes(f.mode.value) || shortTermCustomStartSelected();
     $("#startOverrideRow").classList.toggle("invisible", calendarStartControlsHidden);
     $("#startPctRow").classList.toggle("invisible", calendarStartControlsHidden);
   }
@@ -3167,11 +3167,20 @@
     const subanimation = $("#lettersSubanimationSettings");
     const color2Row = document.getElementById('color2Field');
     const styleVal = f.style ? f.style.value : 'bar';
-    const experimental = f.style.querySelector('option[value="wheel"]');
     const wheelAllowed = canUseWheel();
-    experimental.hidden = experimental.disabled = !wheelAllowed;
     const wheelSelected = styleVal === "wheel";
-    $("#wheelEditor").hidden = !wheelSelected || !wheelAllowed;
+    $("#wheelEditor").hidden = $("#wheelVisuals").hidden = !wheelSelected || !wheelAllowed;
+    $("#timerTriggers").hidden = $("#timerCompletion").hidden = wheelSelected;
+    const applicable = {
+      f_mb_bars: ["multibar", "pro"], f_mb_ticks: ["multibar", "pro"],
+      f_ring_thickness: ["ring"], f_ease: ["bar", "ring", "pie", "color", "pro"],
+      f_tick: KNOWN_ANIMATION_STYLES, f_ms: KNOWN_ANIMATION_STYLES,
+      f_color: KNOWN_ANIMATION_STYLES, f_units: KNOWN_ANIMATION_STYLES
+    };
+    for (const field of $$("[data-visual-field]")) {
+      field.hidden = !applicable[field.dataset.visualField].includes(styleVal);
+    }
+    customFormatRow.classList.toggle("invisible", wheelSelected || f.units.value !== "custom");
     if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
       $("#wheelEditor").dataset.open = "true";
       prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
@@ -3180,8 +3189,7 @@
     } else if (!wheelSelected) delete $("#wheelEditor").dataset.open;
     const isPro = styleVal === 'pro';
     const isLetters = styleVal === 'letters' || isPro;
-    const isColor = wheelSelected || styleVal === 'color' || isPro ||
-      (isLetters && ['color', 'pro'].includes(f.lettersSubanimation.value));
+    const isColor = styleVal === 'color' || isPro;
     subanimation.classList.toggle('invisible', !isLetters);
     if (row) row.classList.toggle('invisible', !isLetters);
     if (color2Row) color2Row.classList.toggle('invisible', !isColor);
@@ -3309,8 +3317,8 @@
   function openEditor(id=null, template=null, editTemplate=false){
     if (template?.style === "wheel" && !canUseWheel()) return;
     delete $("#wheelEditor").dataset.open;
-    const wheelOption = f.style.querySelector('option[value="wheel"]');
-    wheelOption.hidden = wheelOption.disabled = !canUseWheel();
+    const chanceOption = f.mode.querySelector('option[value="chance"]');
+    chanceOption.hidden = chanceOption.disabled = !canUseWheel();
     editorSourceTemplate = template || templates.find(item => item.id === timers.find(timer => timer.id === id)?.sourceTemplateId);
     editingTemplate = editTemplate;
     editor.classList.toggle("editing-template", editTemplate);
@@ -3361,7 +3369,7 @@
     $("#fullscreenPlacement").value = validFullscreenPlacement(draft.fullscreenPlacement);
     $("#fullscreenText").value = validFullscreenText(draft.fullscreenText);
     previewFullscreenLayout();
-    f.name.value = (editingTemplate ? template.name : draft.name)||""; f.mode.value=draft.mode||"duration"; f.style.value=draft.style||"bar"; f.color.value=draft.color||"#6c7bff";
+    f.name.value = (editingTemplate ? template.name : draft.name)||""; f.mode.value=draft.style === "wheel" ? "chance" : draft.mode || "duration"; f.style.value=draft.style||"bar"; f.color.value=draft.color||"#6c7bff";
     if (f.color2) f.color2.value = draft.color2 || draft.color || "#6c7bff";
     f.units.value = draft.units || "auto";
     if (f.units.value === "custom") {
@@ -3459,9 +3467,6 @@
       [f.days,f.hours,f.minutes,f.seconds,f.when,f.letters_n,f.startWhen,f.startPct]
         .forEach(el=> el && el.addEventListener(ev, updateLettersPreview));
     });
-    updateStyleUI();
-    updateLoopingSectionVisibility();
-    updateLoopingFieldsForMode();
     updateLoopingMonthlyModeFields();
 
     if (f.mode.value === "duration"){
@@ -3473,7 +3478,7 @@
     }
 
     customFormatRow.classList.toggle("invisible", f.units.value!=="custom");
-    f.units.addEventListener("change", ()=> customFormatRow.classList.toggle("invisible", f.units.value!=="custom"));
+    f.units.onchange = updateStyleUI;
     const durFields = $("#durationFields"), dtFields = $("#datetimeFields"), smartFields = $("#smartFields");
     const startOverrideRow = $("#startOverrideRow");
     const startPctRow = $("#startPctRow");
@@ -3481,17 +3486,25 @@
       const mode = f.mode.value;
       const isDur = mode === "duration";
       const isSmart = mode === "smart";
+      const chance = mode === "chance";
+      for (const option of f.style.options) {
+        const unavailable = (option.value === "wheel") !== chance;
+        option.hidden = option.disabled = unavailable;
+      }
+      if (chance) f.style.value = "wheel";
+      else if (f.style.value === "wheel") f.style.value = "bar";
+      updateStyleUI();
       durFields.classList.toggle("invisible", !isDur);
-      dtFields.classList.toggle("invisible", isDur || isSmart);
+      dtFields.classList.toggle("invisible", isDur || isSmart || chance);
       if (smartFields) smartFields.classList.toggle("invisible", !isSmart);
       $("#smartDeadlineTools").classList.toggle("invisible", !isSmart);
-      if (startOverrideRow) startOverrideRow.classList.toggle("invisible", isDur);
-      if (startPctRow) startPctRow.classList.toggle("invisible", isDur);
+      if (startOverrideRow) startOverrideRow.classList.toggle("invisible", isDur || chance);
+      if (startPctRow) startPctRow.classList.toggle("invisible", isDur || chance);
       updateLoopingSectionVisibility();
       updateLoopingFieldsForMode();
     }
     toggleMode();
-    f.mode.addEventListener("change", toggleMode);
+    f.mode.onchange = toggleMode;
 
     try{ editor.showModal ? editor.showModal() : editor.setAttribute("open",""); } catch(e){ editor.setAttribute("open",""); }
   }
