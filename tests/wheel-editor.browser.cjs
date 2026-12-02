@@ -445,13 +445,14 @@ const assert = require('node:assert/strict');
     assert.equal(savedStack.layout, 'grid');
     assert.equal(savedStack.items[0].style, 'ring');
     assert.equal(savedStack.items[1].settings.stack.layout, 'horizontal');
-    const pausedTimer = structuredClone(timers[0]);
-    const pausedRunKey = runKey.slice(0, -pausedTimer.id.length) + 'paused-letters';
+    const pausedTimer = structuredClone(source);
+    const pausedRunKey = runKey.slice(0, -timers[0].id.length) + 'paused-letters';
     pausedTimer.id = 'paused-letters';
     pausedTimer.name = 'Paused Letters';
+    const nextAt = Date.now() - 4000;
     Object.assign(pausedTimer.wheel, {
       label: 'Paused_countdown', interval: 60_000, schedule: '',
-      nextAt: Date.now() - 4000, cutoff: Date.now() + 120_000,
+      anchor: nextAt - 60_000, nextAt, cutoff: Date.now() + 120_000,
       countdown: 'letters', countdownSettings: {
         letters_n: 1, lettersSubanimation: 'bar',
         lettersSubanimationSettings: { color: '#00ff00' }
@@ -465,7 +466,7 @@ const assert = require('node:assert/strict');
     await pausedPage.addInitScript(({ timer, run, key }) => {
       localStorage.setItem('hyperTimer_v6_timers', JSON.stringify([timer]));
       localStorage.setItem(key, JSON.stringify({
-        ...run, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
+        ...run, startedAt: timer.wheel.startedAt, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
         lastAt: timer.wheel.nextAt, lastEnd: timer.wheel.nextAt + timer.wheel.total,
         terminal: undefined
       }));
@@ -473,7 +474,8 @@ const assert = require('node:assert/strict');
     await pausedPage.route('**/*', mockSite);
     await pausedPage.goto('https://hypertimer.test');
     const pausedCard = pausedPage.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Paused Letters' });
-    await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).waitFor();
+    await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).waitFor({ timeout: 8000 })
+      .catch(async error => { throw new Error(await pausedCard.allTextContents(), { cause: error }); });
     const pausedCanvas = pausedCard.locator('.wheel-progress');
     await pausedCanvas.locator('xpath=self::*[string-length(@data-drawn-text)=1]').waitFor();
     const firstLetter = await pausedCanvas.getAttribute('data-drawn-text');
