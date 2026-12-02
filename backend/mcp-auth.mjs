@@ -1,5 +1,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+// Pin the published ChatGPT client metadata identity and its stable callback.
+const CHATGPT_CLIENT_ID = 'https://chatgpt.com/oauth/client.json';
+const CHATGPT_CALLBACK = 'https://chatgpt.com/connector_platform_oauth_redirect';
+
 const AUTHORIZE_PATH = '/mcp/oauth/authorize';
 const TOKEN_PATH = '/mcp/oauth/token';
 const RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource/mcp';
@@ -35,9 +39,12 @@ export function addMcpOAuth(app, { pool, oauth, verifyKey }) {
   const issuer = new URL(oauth.apiUrl).origin;
   const resource = issuer + '/mcp';
   const resourceMetadata = issuer + RESOURCE_METADATA_PATH;
-  const { clientId, clientSecret, redirectUri } = oauth;
+  const {
+    clientId = CHATGPT_CLIENT_ID, clientSecret, redirectUri = CHATGPT_CALLBACK
+  } = oauth;
+  const chatgptPublicClient = clientId === CHATGPT_CLIENT_ID && redirectUri === CHATGPT_CALLBACK && !clientSecret;
   const callback = redirectUri && new URL(redirectUri);
-  if (!clientId || !clientSecret || callback?.protocol !== 'https:' || callback.hash ||
+  if (!clientId || (!chatgptPublicClient && !clientSecret) || callback?.protocol !== 'https:' || callback.hash ||
       callback.username || callback.password) {
     throw new Error('Timer MCP OAuth requires a client ID, secret, and exact HTTPS redirect URI without a fragment');
   }
@@ -59,7 +66,8 @@ export function addMcpOAuth(app, { pool, oauth, verifyKey }) {
     token_endpoint: issuer + TOKEN_PATH,
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
-    token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
+    ...(chatgptPublicClient && { client_id_metadata_document_supported: true }),
+    token_endpoint_auth_methods_supported: chatgptPublicClient ? ['none'] : ['client_secret_basic', 'client_secret_post'],
     code_challenge_methods_supported: ['S256'],
     scopes_supported: SCOPES
   }));
@@ -170,6 +178,7 @@ ${hidden}
     let id = params.get('client_id');
     let secret = params.get('client_secret');
     const authorization = c.req.header('authorization');
+    if (chatgptPublicClient) return id === clientId && secret === null && !authorization;
     if (authorization) {
       const match = /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(authorization);
       if (!match || id !== null || secret !== null) return false;
@@ -191,7 +200,7 @@ ${hidden}
     const params = await formParameters(c.req.raw);
     if (!params) return oauthError(c, 'invalid_request', 'Expected form-encoded OAuth parameters.');
     if (!authenticateClient(c, params)) {
-      c.header('WWW-Authenticate', 'Basic realm="Hyper-Timer"');
+      if (!chatgptPublicClient) c.header('WWW-Authenticate', 'Basic realm="Hyper-Timer"');
       return oauthError(c, 'invalid_client', 'Invalid OAuth client credentials.', 401);
     }
     const grantType = params.get('grant_type');
