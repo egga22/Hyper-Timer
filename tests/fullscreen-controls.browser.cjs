@@ -23,7 +23,7 @@ const expose = `window.fullscreenTest = {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.route('**/*', route => {
+    const routeApp = route => {
       const url = new URL(route.request().url());
       const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       if (url.hostname !== 'hypertimer.test' || !['index.html', 'script.js', 'style.css', 'sw.js'].includes(name)) {
@@ -32,7 +32,8 @@ const expose = `window.fullscreenTest = {
       let body = fs.readFileSync(path.join(root, name), 'utf8');
       if (name === 'script.js') body = body.replace('  registerServiceWorker();', expose + '\n  registerServiceWorker();');
       return route.fulfill({ body, contentType: name.endsWith('.js') ? 'application/javascript' : name.endsWith('.css') ? 'text/css' : 'text/html' });
-    });
+    };
+    await page.route('**/*', routeApp);
     await page.goto('https://hypertimer.test');
     await page.waitForFunction(() => !!window.fullscreenTest);
     await page.locator('#settingsBtn').click();
@@ -111,11 +112,23 @@ const expose = `window.fullscreenTest = {
     assert.ok(await cast.isVisible());
     await page.locator('[data-act="fullscreen"]').click();
     await page.evaluate(() => {
-      fullscreenTest.set([...fullscreenTest.read(), { ...fullscreenTest.read()[0], id: 'other', name: 'Other timer' }]);
+      const [timer] = fullscreenTest.read();
       fullscreenTest.enablePair();
+      fullscreenTest.set([
+        timer,
+        { ...timer, id: 'pinned', name: 'Pinned timer', pinned: true, duration: timer.duration * 2 },
+        { ...timer, id: 'early', name: 'Early timer', duration: timer.duration / 2 }
+      ]);
     });
-    await page.locator('#pairOpen').dispatchEvent('click');
+    const split = page.getByRole('button', { name: 'Split', exact: true });
+    const pairIds = () => page.locator('#pairCards .card').evaluateAll(cards => cards.map(card => card.dataset.id));
+    await split.click({ button: 'right' });
+    assert.deepEqual(await page.locator('#pairFirst option').evaluateAll(options => options.map(option => option.value)),
+      ['pinned', 'early', 'test']);
+    await page.locator('#pairFirst').selectOption('test');
+    await page.locator('#pairSecond').selectOption('pinned');
     await page.locator('#pairStart').click();
+    assert.deepEqual(await pairIds(), ['pinned', 'test']);
     await page.locator('#pairCast').click();
     await castDialog.getByRole('button', { name: 'Done' }).click();
     assert.ok(await page.locator('#pairScreen').isVisible());
@@ -123,7 +136,36 @@ const expose = `window.fullscreenTest = {
     assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
     await page.locator('#pairExit').click();
     await page.locator('#pairScreen').waitFor({ state: 'hidden' });
+    await split.click();
+    assert.equal(await page.locator('#pairFirst').inputValue(), 'pinned');
+    assert.equal(await page.locator('#pairSecond').inputValue(), 'test');
+    await page.keyboard.press('Escape');
+    await split.click({ button: 'right' });
+    assert.deepEqual(await pairIds(), ['pinned', 'test']);
+    assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
+    await page.locator('#pairExit').click();
     assert.deepEqual(errors, []);
-    console.log('PASS fullscreen controls and Cast handoff for single and paired timers');
+
+    const phone = await browser.newPage({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block'
+    });
+    await phone.route('**/*', routeApp);
+    await phone.goto('https://hypertimer.test');
+    await phone.waitForFunction(() => !!window.fullscreenTest);
+    await phone.evaluate(() => {
+      fullscreenTest.set([{ id: 'mobile', name: 'Mobile timer', mode: 'duration', style: 'bar',
+        start: Date.now() - 59000, duration: 60000, paused: true, leftWhenPaused: 1000,
+        pausedAt: Date.now(), units: 'hms', fullscreenControls: ['pause'], triggers: [] }]);
+    });
+    assert.ok(await phone.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches));
+    await phone.locator('[data-act="fullscreen"]').tap();
+    await phone.locator('.fullscreen-fallback').waitFor();
+    await phone.locator('[data-act="pause"]').tap();
+    await phone.waitForFunction(() => fullscreenTest.read()[0].completed);
+    assert.ok(await phone.locator('.fullscreen-fallback').isVisible());
+    assert.equal(await phone.evaluate(() => !!document.fullscreenElement), false);
+    await phone.locator('[data-act="fullscreen"]').tap();
+    await phone.locator('.fullscreen-fallback').waitFor({ state: 'hidden' });
+    console.log('PASS fullscreen controls, Split ordering and shortcut, and mobile fullscreen through completion');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
