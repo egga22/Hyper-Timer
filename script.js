@@ -200,8 +200,6 @@
 
   async function tryEnterNativeFullscreen(card){
     if (!card) return false;
-    // Keep the screen-lock behavior for countdowns on touch-first devices.
-    if (card.dataset.displayStyle !== "wheel" && window.matchMedia("(hover: none) and (pointer: coarse)").matches) return false;
     const request = card.requestFullscreen || card.webkitRequestFullscreen || card.msRequestFullscreen;
     if (!request) return false;
     try {
