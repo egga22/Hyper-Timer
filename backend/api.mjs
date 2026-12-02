@@ -5,7 +5,11 @@ import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 
 const WRITABLE = new Set(['timers', 'last_modified', 'Settings', 'preferences']);
-const AUTH_ROUTES = new Set(['/auth/sign-in/email', '/auth/sign-up/email', '/auth/sign-out', '/auth/get-session', '/auth/change-password']);
+const AUTH_ROUTES = new Set(['/auth/sign-in/email', '/auth/sign-up/email', '/auth/sign-out', '/auth/get-session', '/auth/change-password',
+  '/auth/request-password-reset', '/auth/reset-password', '/auth/two-factor/enable', '/auth/two-factor/disable',
+  '/auth/two-factor/verify-totp', '/auth/two-factor/verify-backup-code']);
+const FACTOR_VERIFY = new Set(['/auth/two-factor/verify-totp', '/auth/two-factor/verify-backup-code']);
+const FACTOR_COOKIE = /^(?:__Secure-)?better-auth\.two_factor$/;
 export function validatePatch(body) {
   if (!body || Array.isArray(body) || typeof body !== 'object' || !Object.keys(body).length) throw new Error('Invalid update');
   if (Object.keys(body).some(k => !WRITABLE.has(k))) throw new Error('Protected or unknown field');
@@ -29,7 +33,8 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
   });
-  app.use('*', cors({ origin: origins, allowHeaders: ['Content-Type', 'Authorization', 'If-Match'], exposeHeaders: ['set-auth-token'], allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
+  app.use('*', cors({ origin: origins, allowHeaders: ['Content-Type', 'Authorization', 'If-Match', 'X-Two-Factor-Challenge'],
+    exposeHeaders: ['set-auth-token', 'X-Two-Factor-Challenge'], allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
   app.use('*', bodyLimit({ maxSize: 20 * 1024 * 1024, onError: c => c.json({ error: 'Account payload too large' }, 413) }));
   app.get('/health', c => c.json({ ok: true }));
   app.use('*', async (c, next) => {
@@ -41,7 +46,30 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
   app.all('/auth/*', async c => {
     if (!AUTH_ROUTES.has(c.req.path)) return c.json({ error: 'Not found' }, 404);
     if (c.req.path === '/auth/sign-up/email' && !signupsEnabled) return c.json({ error: 'Signup is temporarily unavailable' }, 503);
-    const response = await auth.handler(c.req.raw);
+    let request = c.req.raw;
+    const challenge = c.req.header('X-Two-Factor-Challenge');
+    if (challenge) {
+      const [name, value] = challenge.split('=');
+      if (!FACTOR_VERIFY.has(c.req.path) || !FACTOR_COOKIE.test(name) ||
+          !value || challenge.length > 512 || !/^[\w.%+/-]+$/.test(value) || challenge !== `${name}=${value}`) {
+        return c.json({ error: 'Invalid sign-in challenge.' }, 400);
+      }
+      const headers = new Headers(request.headers);
+      headers.delete('Authorization');
+      headers.set('Cookie', challenge);
+      request = new Request(request, { headers });
+    }
+    const response = await auth.handler(request);
+    if (c.req.path === '/auth/sign-in/email') {
+      const factor = response.headers.getSetCookie().map(cookie => cookie.split(';', 1)[0])
+        .find(cookie => FACTOR_COOKIE.test(cookie.split('=', 1)[0]) && cookie.split('=')[1]);
+      if (factor) {
+        const headers = new Headers(response.headers);
+        headers.delete('set-auth-token');
+        headers.set('X-Two-Factor-Challenge', factor);
+        return new Response(response.body, { status: response.status, headers });
+      }
+    }
     return response;
   });
   app.use('/account', async (c, next) => {
