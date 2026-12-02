@@ -1,5 +1,5 @@
-const CACHE_NAME = "hypertimer-shell-v28";
-const APP_SHELL = ["./", "./index.html", "./style.css?v=14", "./script.js?v=28", "./cloud-config.js", "./cloud.js?v=17", "./wheel/client.mjs?v=20", "./wheel/model.mjs", "./wheel/schedule.mjs", "./wheel/animation.mjs?v=2"];
+const CACHE_NAME = "hypertimer-shell-v29";
+const APP_SHELL = ["./", "./index.html", "./style.css?v=15", "./script.js?v=29", "./cloud-config.js", "./cloud.js?v=17", "./wheel/client.mjs?v=21", "./wheel/model.mjs", "./wheel/schedule.mjs", "./wheel/animation.mjs?v=2"];
 
 self.addEventListener("install", event => {
   event.waitUntil(
