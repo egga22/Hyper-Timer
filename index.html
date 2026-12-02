@@ -70,7 +70,7 @@
             <option value="bar" selected>Bar</option>
             <option value="ring">Ring</option>
             <option value="pie">Pie</option>
-            <option value="multibar">Multi Bar</option>
+            <option value="multibar">Stack</option>
             <option value="letters">Letters</option>
             <option value="wheel" hidden disabled>Wheel</option>
             <option value="color">Color</option>
@@ -224,11 +224,11 @@
         <summary>Advanced visuals</summary>
         <div class="field-row">
           <div class="field" data-visual-field="f_mb_bars">
-            <label for="f_mb_bars">Multi‑bar: Bars count (2–5)</label>
+            <label for="f_mb_bars">Legacy bars count (2–5)</label>
             <input id="f_mb_bars" type="number" min="2" max="5" placeholder="auto">
           </div>
           <div class="field" data-visual-field="f_mb_ticks">
-            <label for="f_mb_ticks">Multi‑bar: Target ticks per bar (8–40)</label>
+            <label for="f_mb_ticks">Legacy target ticks per bar (8–40)</label>
             <input id="f_mb_ticks" type="number" min="8" max="40" placeholder="~20">
           </div>
         </div>
@@ -255,6 +255,7 @@
           <label for="f_ms">Show milliseconds</label>
           <select id="f_ms"><option value="off">Off</option><option value="on">On</option></select>
         </div>
+        <div id="timerStackOptions" hidden></div>
         <div id="wheelVisuals" hidden>
         <details open>
           <summary>Spin schedule</summary>
@@ -273,7 +274,7 @@
             <div class="field"><label for="wheelMaxDegrees">Maximum degrees</label><input id="wheelMaxDegrees" type="number" min="360" value="1080" aria-describedby="wheelRotationHelp"></div>
           </div>
           <p class="small" id="wheelRotationHelp">With a tight range, a wheel may go past the maximum to reach the result from where it stopped.</p>
-          <div class="field"><label for="wheelCountdown">Between spins</label><select id="wheelCountdown"><option value="bar">Bar</option><option value="ring">Ring</option><option value="pie">Pie</option><option value="multibar">Multi Bar</option><option value="letters">Letters</option><option value="color">Color</option><option value="pro">Pro Mode (Split)</option><option value="none">No animation</option></select></div>
+          <div class="field"><label for="wheelCountdown">Between spins</label><select id="wheelCountdown"><option value="bar">Bar</option><option value="ring">Ring</option><option value="pie">Pie</option><option value="multibar">Stack</option><option value="letters">Letters</option><option value="color">Color</option><option value="pro">Pro Mode (Split)</option><option value="none">No animation</option></select></div>
           <div id="wheelCountdownOptions"></div>
         </details>
         <details>
@@ -305,7 +306,7 @@
             <option value="bar">Bar</option>
             <option value="ring">Ring</option>
             <option value="pie">Pie</option>
-            <option value="multibar">Multi Bar</option>
+            <option value="multibar">Stack</option>
             <option value="color">Color</option>
             <option value="pro">Pro Mode (Split)</option>
             <option value="none">No animation</option>
@@ -472,7 +473,7 @@
         <div class="fullscreen-settings-footnote">Exit Full Screen is always available.</div>
       </details>
       <div class="footer-row">
-        <div class="note">Tip: long timers look great with Multi Bar. Save layouts as templates.</div>
+        <div class="note">Tip: long timers look great with Stack. Save layouts as templates.</div>
         <div>
           <button class="btn" value="cancel">Cancel</button>
           <button class="btn primary" id="saveBtn" type="button">Save</button>
@@ -799,6 +800,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=16" defer></script>
-<script src="script.js?v=25" defer></script>
+<script src="script.js?v=26" defer></script>
 </body>
 </html>
