@@ -580,6 +580,25 @@
     return currentUser ? extractRoleFromRecord(currentUser) : ROLE_STANDARD;
   }
 
+  let wheelClient;
+  let wheelEditor;
+  let wheelLoading;
+  function canUseWheel() {
+    return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
+  }
+
+  async function prepareWheelEditor(timer) {
+    wheelLoading ??= import("./wheel/client.mjs").then(client => {
+      wheelClient = client;
+      wheelEditor = client.setupEditor();
+    }).catch(error => {
+      wheelLoading = null;
+      throw error;
+    });
+    await wheelLoading;
+    if (editor.open && f.style.value === "wheel") wheelEditor.open(timer, currentUser.id);
+  }
+
   function userCanUseProMode() {
     const role = getCurrentRole().toLowerCase();
     return PRO_MODE_ROLES.has(role);
@@ -2951,6 +2970,7 @@
     return `${tpl.style} • ${tpl.units} • ${Math.random().toString(36).slice(2,6)}`;
   }
   function saveTemplateFromTimer(t){
+    if (t.style === "wheel") return;
     if (t.style === "pro" && !userCanUseProMode()) {
       alert("Pro Mode templates require Beta Tester or higher accounts.");
       return;
@@ -3117,6 +3137,17 @@
     const subanimation = $("#lettersSubanimationSettings");
     const color2Row = document.getElementById('color2Field');
     const styleVal = f.style ? f.style.value : 'bar';
+    const experimental = f.style.querySelector('option[value="wheel"]');
+    const wheelAllowed = canUseWheel() && !editingTemplate;
+    experimental.hidden = experimental.disabled = !wheelAllowed;
+    const wheelSelected = styleVal === "wheel";
+    $("#wheelEditor").hidden = !wheelSelected || !wheelAllowed;
+    if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
+      $("#wheelEditor").dataset.open = "true";
+      prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
+        $("#wheelEditorStatus").textContent = error.message;
+      });
+    } else if (!wheelSelected) delete $("#wheelEditor").dataset.open;
     const isPro = styleVal === 'pro';
     const isLetters = styleVal === 'letters' || isPro;
     const isColor = styleVal === 'color' || isPro || (isLetters && f.lettersSubanimation.value === 'color');
@@ -3138,6 +3169,9 @@
   }
 
   function openEditor(id=null, template=null, editTemplate=false){
+    delete $("#wheelEditor").dataset.open;
+    const wheelOption = f.style.querySelector('option[value="wheel"]');
+    wheelOption.hidden = wheelOption.disabled = !canUseWheel() || editTemplate;
     editorSourceTemplate = template || templates.find(item => item.id === timers.find(timer => timer.id === id)?.sourceTemplateId);
     editingTemplate = editTemplate;
     editor.classList.toggle("editing-template", editTemplate);
@@ -3640,6 +3674,7 @@
   // --- END: Authentication and Sync Functions ---
 
   async function saveEditorTemplate(update = false) {
+    if (f.style.value === "wheel") { $("#wheelEditorStatus").textContent = "Save Wheel as a timer."; return; }
     const existingTimer = timers.find(timer => timer.id === editId);
     const source = editingTemplate ? editorSourceTemplate : existingTimer || editorSourceTemplate;
     const triggers = await collectTrEntries(new Map((source?.triggers || []).map(trigger => [trigger.id, trigger])));
@@ -3748,6 +3783,28 @@
     $("#saveBtn").disabled = true;
     try {
     const existing = editId ? timers.find(x=>x.id===editId) : null;
+    if (f.style.value === "wheel") {
+      if (!canUseWheel() || !wheelEditor) return;
+      try {
+        const wheelId = existing?.id || uid("t_");
+        const wheel = await wheelEditor.save(existing, wheelId);
+        const record = {
+          ...existing, id: wheelId, name: f.name.value.trim() || "Wheel timer",
+          style: "wheel", mode: "datetime", start: wheel.startedAt, targetMs: wheel.cutoff,
+          total0: wheel.cutoff - wheel.startedAt, color: f.color.value, color2: f.color2.value,
+          units: f.units.value, fullscreenControls: readTimerFullscreenOverride(), pinned: existing?.pinned,
+          fullscreenPlacement: $("#fullscreenPlacement").value, fullscreenText: $("#fullscreenText").value,
+          awakeFullscreen: $("#timerAwakeFullscreen").value, awakeBoard: $("#timerAwakeBoard").checked,
+          wheel, triggers: [], loopConfig: null, completed: false, paused: false
+        };
+        const index = timers.findIndex(timer => timer.id === record.id);
+        if (index < 0) timers.push(record);
+        else timers[index] = record;
+        await updateAndSaveTimers();
+        editor.close();
+      } catch (error) { $("#wheelEditorStatus").textContent = error.message; }
+      return;
+    }
     if (shortTermCustomStartSelected()) ensureShortTermTarget();
     const loopReferenceMs = f.mode.value === "datetime"
       ? (f.when && f.when.value ? parseLocalDateTime(f.when.value) : existing?.targetMs ?? null)
@@ -4067,7 +4124,16 @@
 
     const big = makeBig(t);
 
-    if (splitStyle === "color"){
+    if (displayStyle === "wheel") {
+      for (const action of ["prestige", "tplsave"]) actions.querySelector(`[data-act="${action}"]`)?.remove();
+      if (canUseWheel()) {
+        if (wheelClient) wheelClient.attachWheel(card, () => openEditor(t.id));
+        else import("./wheel/client.mjs").then(client => {
+          wheelClient = client;
+          if (card.isConnected) client.attachWheel(card, () => openEditor(t.id));
+        }).catch(() => { subt.textContent = "Wheel could not be loaded."; });
+      } else subt.textContent = "Wheel requires Owner or Beta Tester access.";
+    } else if (splitStyle === "color"){
       const preview = createColorPreviewElement();
       card.appendChild(preview);
       card.appendChild(big);
@@ -4657,6 +4723,10 @@
       if (t.style === "pro") ensureProSplitState(t);
       const cards = cardsById.get(String(t.id));
       if (!cards?.length) return;
+      if (t.style === "wheel") {
+        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawSubanimation);
+        return;
+      }
       const template = t.units==="custom" ? resolveCustomFormatValue(t.format) : null;
       const newTxt = fmt(remainingForDisplay(t), t.units, t.ms==="on", template, t.name, t);
       const progress = visualProgress(t);

@@ -71,6 +71,7 @@
             <option value="pie">Pie</option>
             <option value="multibar">Multi Bar</option>
             <option value="letters">Letters</option>
+            <option value="wheel" hidden disabled>Wheel (experimental)</option>
             <option value="color">Color</option>
             <option value="pro">Pro Mode (Split)</option>
           </select>
@@ -179,6 +180,63 @@
           <select id="f_ms"><option value="off">Off</option><option value="on">On</option></select>
         </div>
       </details>
+      <div id="wheelEditor" hidden>
+        <details open>
+          <summary>Wheel end trigger</summary>
+          <p id="wheelGmailStatus" role="status"></p>
+          <button type="button" class="btn" id="wheelConnect">Connect Gmail</button>
+          <button type="button" class="btn" id="wheelRefreshLabels">Refresh labels</button>
+          <button type="button" class="btn" id="wheelDisconnect">Disconnect Gmail</button>
+          <div class="field"><label for="wheelLabel">Gmail label</label><select id="wheelLabel"></select></div>
+          <button type="button" class="btn" id="wheelTestLabel">Test rule</button>
+          <ul id="wheelMatches"></ul>
+        </details>
+        <details open>
+          <summary>Forecast and cutoff</summary>
+          <div class="field"><label for="wheelCutoff">Stop waiting at</label><input id="wheelCutoff" type="datetime-local" step="1"></div>
+          <div class="field"><label for="wheelForecast">Forecast JSON</label><textarea id="wheelForecast" rows="6"></textarea></div>
+          <input id="wheelForecastFile" type="file" accept=".json,application/json" aria-label="Upload Wheel forecast">
+          <a href="./docs/wheel-forecast.md" target="_blank" rel="noopener">Forecast format for AI agents</a>
+        </details>
+        <details open>
+          <summary>Spin schedule</summary>
+          <div class="field"><label for="wheelInterval">Default interval in seconds</label><input id="wheelInterval" type="number" step=".001" min=".001" value="3600"></div>
+          <div class="field"><label for="wheelSchedule">Weekly rules (optional)</label><textarea id="wheelSchedule" rows="4" placeholder="Mon-Fri 10:00–16:00 / 3600&#10;Mon-Fri 16:00–19:00 / 1800"></textarea></div>
+          <div class="note">Use one line per rule. Days are Mon through Sun. Use “Mon 10:00” for a single weekly spin. Times outside the listed windows are quiet. Weekly rules keep the UTC offset from when you save them.</div>
+          <label><input id="wheelTemporary" type="checkbox"> Make this a temporary schedule edit</label>
+          <button type="button" class="btn" id="wheelRevert">Restore original schedule</button>
+        </details>
+        <details>
+          <summary>Wheel motion</summary>
+          <div class="field"><label for="wheelDuration">Duration in seconds</label><input id="wheelDuration" type="number" min=".001" step=".001" value="1"></div>
+          <div class="field"><label for="wheelDurationMode">Apply duration to</label><select id="wheelDurationMode"><option value="per-wheel">Each wheel</option><option value="total">Full stack</option></select></div>
+          <div class="field-row">
+            <div class="field"><label for="wheelMinDegrees">Minimum degrees</label><input id="wheelMinDegrees" type="number" min="360" value="360"></div>
+            <div class="field"><label for="wheelMaxDegrees">Maximum degrees</label><input id="wheelMaxDegrees" type="number" min="720" value="1080"></div>
+          </div>
+          <div class="field"><label for="wheelCountdown">Between spins</label><select id="wheelCountdown"><option value="bar">Bar</option><option value="ring">Ring</option><option value="pie">Pie</option><option value="multibar">Multi Bar</option><option value="color">Color</option><option value="none">No animation</option></select></div>
+        </details>
+        <details>
+          <summary>Wheel colors and visibility</summary>
+          <div class="field-row">
+            <label>Confirmed <input id="wheelGreen" type="color" value="#53cc79"></label>
+            <label>No match <input id="wheelRed" type="color" value="#bd414b"></label>
+            <label>Next wheel <input id="wheelYellow" type="color" value="#ffcd43"></label>
+          </div>
+          <div class="field"><label for="wheelMinimum">Minimum wedge (%)</label><input id="wheelMinimum" type="number" step=".01" min=".01" max="50" value="5"></div>
+          <details><summary>Set minimums by color</summary>
+            <div class="field-row">
+              <label>Confirmed <input id="wheelMinimumGreen" type="number" step=".01" min=".01" max="50" placeholder="Use minimum"></label>
+              <label>No match <input id="wheelMinimumRed" type="number" step=".01" min=".01" max="50" placeholder="Use minimum"></label>
+              <label>Next wheel <input id="wheelMinimumYellow" type="number" step=".01" min=".01" max="50" placeholder="5"></label>
+            </div>
+          </details>
+          <div id="wheelWedgePreview" class="wheel-stack"></div>
+        </details>
+        <button type="button" class="btn" id="wheelValidate">Preview schedule and spin</button>
+        <p id="wheelEditorStatus" role="status"></p>
+        <div id="wheelEditorPreview"></div>
+      </div>
       <details id="lettersSubanimationSettings" class="invisible">
         <summary>Letters subanimation</summary>
         <div class="field">

@@ -25,6 +25,7 @@
   }
   const cloud = {
     configured: !!base,
+    wheel: (path, body) => request('/api/wheel/' + path, body ? { method: 'POST', body } : {}),
     hasSession: () => !!localStorage.getItem(TOKEN_KEY),
     async login(email, password) {
       await request('/auth/sign-in/email', { method: 'POST', body: { email, password } });

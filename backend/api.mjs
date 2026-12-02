@@ -1,3 +1,4 @@
+import { addWheelGmail } from './wheel-gmail.mjs';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
@@ -70,6 +71,7 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
     if (!rows[0]) return c.json({ error: 'Cloud data changed. Sync before saving again.' }, 409);
     return c.json(safeAccount(rows[0]));
   });
+  addWheelGmail(app, { pool, auth, origins });
   app.onError((_error, c) => c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));
   return app;
 }

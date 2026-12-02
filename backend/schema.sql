@@ -15,3 +15,28 @@ CREATE TABLE IF NOT EXISTS migration_state (
   verified_at timestamptz
 );
 INSERT INTO migration_state(id) VALUES(true) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS wheel_gmail_oauth (
+  state_hash text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  verifier text NOT NULL,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wheel_gmail_connections (
+  user_id text PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+  refresh_ciphertext text NOT NULL
+);
+
+ALTER TABLE wheel_gmail_connections ADD COLUMN IF NOT EXISTS gmail_address text;
+ALTER TABLE wheel_gmail_connections ADD COLUMN IF NOT EXISTS watch_expires_at bigint;
+ALTER TABLE wheel_gmail_connections ADD COLUMN IF NOT EXISTS history_signal numeric;
+CREATE INDEX IF NOT EXISTS wheel_gmail_connections_address ON wheel_gmail_connections (gmail_address);
+CREATE TABLE IF NOT EXISTS wheel_gmail_label_cache (
+  user_id text NOT NULL REFERENCES wheel_gmail_connections(user_id) ON DELETE CASCADE,
+  label_id text NOT NULL,
+  refresh_ciphertext text NOT NULL,
+  history_signal numeric,
+  checked_at bigint NOT NULL,
+  dates jsonb NOT NULL,
+  PRIMARY KEY (user_id, label_id)
+);

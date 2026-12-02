@@ -48,10 +48,10 @@ export function spinDuration(count, duration, mode) {
 
 // spinTimes is a factory so a long schedule can be checked without retaining
 // every scheduled instant. Per-wheel duration changes the odds for later spins.
-export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode) {
+export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode, initialEnd = start) {
   const first = spinTimes().next();
   if (first.done) throw new Error('Schedule at least one spin before the cutoff.');
-  const firstBounds = stackBounds(forecast.spinOdds(start, start, first.value), minimums);
+  const firstBounds = stackBounds(forecast.spinOdds(start, initialEnd, first.value), minimums);
   const firstCount = firstBounds.single ? 1 : firstBounds.min;
 
   for (let count = firstCount; count <= firstBounds.max; count++) {
@@ -63,7 +63,7 @@ export function planFixedSchedule(forecast, spinTimes, start, minimums, duration
         throw new Error('The full wheel sequence must finish before the next spin. Shorten the duration or allow more time between spins.');
       }
       const odds = previousSpin === null
-        ? forecast.spinOdds(start, start, time)
+        ? forecast.spinOdds(start, initialEnd, time)
         : forecast.spinOdds(previousSpin, previousSpin + total, time);
       const bounds = stackBounds(odds, minimums);
       if (count === 1 ? !bounds.single : count < bounds.min || count > bounds.max) fits = false;
@@ -72,4 +72,57 @@ export function planFixedSchedule(forecast, spinTimes, start, minimums, duration
     if (fits) return { count, total };
   }
   throw new Error('These minimum wedges cannot use one wheel count for the whole schedule. Lower the minimums or adjust the forecast or spin schedule.');
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function clockMs(value) {
+  const match = /^(\d\d):(\d\d)(?::(\d\d))?$/.exec(value);
+  if (!match) throw new Error('Use HH:MM or HH:MM:SS for weekly times.');
+  const [, hour, minute, second = '0'] = match;
+  if (+hour > 24 || +minute > 59 || +second > 59 || (+hour === 24 && (+minute || +second))) {
+    throw new Error('Weekly time is outside the day.');
+  }
+  return (+hour * 3600 + +minute * 60 + +second) * 1000;
+}
+
+export function parseWeeklyRules(input) {
+  if (!input.trim()) return null;
+  const rules = input.trim().split(/\n+/).flatMap(line => {
+    const match = /^(\w{3})(?:-(\w{3}))?\s+([\d:]+)(?:\s*[-–]\s*([\d:]+)\s*\/\s*([\d.]+))?$/.exec(line.trim());
+    if (!match) throw new Error(`Invalid weekly rule: ${line}`);
+    const first = DAYS.indexOf(match[1]);
+    const last = match[2] ? DAYS.indexOf(match[2]) : first;
+    if (first < 0 || last < 0) throw new Error('Use Mon, Tue, Wed, Thu, Fri, Sat or Sun.');
+    const start = clockMs(match[3]);
+    if (start >= DAY_MS) throw new Error('24:00 can only be used as a window end.');
+    const end = match[4] ? clockMs(match[4]) : null;
+    if (end !== null && end <= start) throw new Error('Split overnight windows at midnight.');
+    return Array.from({ length: (last - first + 7) % 7 + 1 }, (_, i) => {
+      const day = (first + i) % 7 * DAY_MS;
+      return end === null ? { type: 'once', start: day + start }
+        : { type: 'interval', start: day + start, end: day + end, every: +match[5] * 1000 };
+    });
+  });
+  return compileWeek(rules);
+}
+
+export function* spinTimes(config, from = config.anchor) {
+  const { anchor, cutoff, interval, week } = config;
+  if (!week) {
+    integer(interval, 'interval in milliseconds', 1, Number.MAX_SAFE_INTEGER);
+    for (let at = anchor + Math.max(1, Math.floor((from - anchor) / interval) + 1) * interval; at < cutoff; at += interval) {
+      yield at;
+    }
+    return;
+  }
+  // Weekly schedules preserve the local wall clock where the schedule was saved
+  // through an explicit fixed offset. The editor shows that offset.
+  const offset = config.offset * 60000;
+  const shifted = new Date(from + offset);
+  shifted.setUTCHours(0, 0, 0, 0);
+  const sunday = +shifted - shifted.getUTCDay() * DAY_MS - offset;
+  for (let epoch = sunday; epoch < cutoff; epoch += WEEK_MS) {
+    for (const at of weekSpins(week, from - epoch + 1, cutoff - epoch)) yield epoch + at;
+  }
 }
