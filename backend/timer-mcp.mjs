@@ -24,18 +24,20 @@ function timestamp(value) {
   return Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? new Date(value).toISOString() : undefined;
 }
 
-function summarize(timer) {
+function summarize(timer, now) {
+  const target = timer.targetMs ?? (timer.start + timer.duration);
+  const remaining = timer.paused ? timer.leftWhenPaused ?? 0 : target - now;
   return {
     id: String(timer.id), name: timer.name, mode: timer.mode, style: timer.style,
-    target: timestamp(timer.targetMs ?? (timer.start + timer.duration)),
-    paused: !!timer.paused, completed: timer.style === 'wheel' ? undefined : !!timer.completed
+    target: timestamp(target),
+    paused: !!timer.paused, completed: timer.style === 'wheel' ? undefined : Number.isFinite(remaining) ? remaining <= 0 : !!timer.completed
   };
 }
 
-function describeTimer(timer) {
+function describeTimer(timer, now) {
   const wheel = timer.style === 'wheel' ? timer.wheel : undefined;
   return {
-    ...summarize(timer), start: timestamp(timer.start), color: timer.color, pinned: !!timer.pinned,
+    ...summarize(timer, now), start: timestamp(timer.start), color: timer.color, pinned: !!timer.pinned,
     durationSeconds: timer.mode === 'duration' ? timer.duration / 1000 : undefined,
     looping: !!timer.loopConfig?.enabled,
     wheel: wheel && {
@@ -160,23 +162,23 @@ function registerTools(server, { pool, principal, challenge }) {
 
   register('list_timers', 'List timers', 'List cloud-synced timers in the connected Hyper-Timer account.',
     { offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(50).optional(), revision: revision.optional() },
-    false, (timers, { offset = 0, limit = 25 }, _now) => {
+    false, (timers, { offset = 0, limit = 25 }, now) => {
       const visible = timers;
-      return { data: { timers: visible.slice(offset, offset + limit).map(summarize),
+      return { data: { timers: visible.slice(offset, offset + limit).map(timer => summarize(timer, now)),
         nextOffset: offset + limit < visible.length ? offset + limit : null } };
     });
   register('get_timer', 'Get timer', 'Read a timer by ID, including any Wheel forecast and spin schedule.',
-    { id: timerId }, false, (timers, { id }, _now) =>
-      ({ data: { timer: describeTimer(findTimer(timers, id)) } }));
+    { id: timerId }, false, (timers, { id }, now) =>
+      ({ data: { timer: describeTimer(findTimer(timers, id), now) } }));
   register('create_timer', 'Create timer', 'Start a duration or deadline timer on the connected board.',
     { requestId: z.uuid().toLowerCase().describe('Generate a unique UUID per requested timer. Reuse it for retries.'),
       name, durationSeconds: duration.optional(), target: date.optional() },
     true, (timers, args, now) => {
       const id = 't_' + args.requestId;
       const existing = timers.find(timer => String(timer.id) === id);
-      if (existing) return { data: { timer: describeTimer(findTimer(timers, id)) } };
+      if (existing) return { data: { timer: describeTimer(findTimer(timers, id), now) } };
       const timer = createTimer(args, now);
-      return { data: { timer: describeTimer(timer) }, timers: [...timers, timer] };
+      return { data: { timer: describeTimer(timer, now) }, timers: [...timers, timer] };
     }, true);
   register('update_timer', 'Update timer', 'Change a timer’s name, color, pin, duration, or deadline. Timing edits preserve the start and apply to simple duration and deadline timers.',
     { id: timerId, revision, changes: z.strictObject({
@@ -185,7 +187,7 @@ function registerTools(server, { pool, principal, challenge }) {
     }) }, true, (timers, { id, changes }, now) => {
       if (!Object.keys(changes).length) throw new Error('Provide at least one change.');
       const timer = changeTimer(findTimer(timers, id), changes, now);
-      return { data: { timer: describeTimer(timer) }, timers: timers.map(t => String(t.id) === id ? timer : t) };
+      return { data: { timer: describeTimer(timer, now) }, timers: timers.map(t => String(t.id) === id ? timer : t) };
     });
   register('update_wheel_forecast', 'Update Wheel forecast',
     'Revise the future arrival probabilities of an existing Wheel timer using unconfirmed evidence. Supply positive conditional arrival rates per hour and a positive tail. The model must cover the current time and fit the existing Wheel stack. The timer’s confirmation source determines the actual outcome.',
@@ -193,7 +195,7 @@ function registerTools(server, { pool, principal, challenge }) {
       const timer = findTimer(timers, id);
       if (timer.style !== 'wheel' || !timer.wheel) throw new Error('Choose an existing Wheel timer.');
       const revised = { ...timer, wheel: reviseWheelForecast(timer.wheel, forecast, now) };
-      return { data: { timer: describeTimer(revised) }, timers: timers.map(t => t === timer ? revised : t) };
+      return { data: { timer: describeTimer(revised, now) }, timers: timers.map(t => t === timer ? revised : t) };
     });
 }
 

@@ -419,13 +419,15 @@ const assert = require('node:assert/strict');
     assert.ok(await syncedWheel.evaluate(card => !document.fullscreenElement && card.classList.contains('fullscreen-fallback')));
     const originalViewport = page.viewportSize();
     const wheelStack = syncedWheel.locator('.wheel-stack');
-    async function wheelLayout(viewport, columnCount) {
+    async function wheelLayout(viewport, columnCount, minWidth = 0) {
       await page.setViewportSize(viewport);
       const targetRows = 4 / columnCount;
-      await page.waitForFunction(rows => {
+      await page.waitForFunction(({ rows, minWidth }) => {
         const wheels = [...document.querySelectorAll('.fullscreen-fallback .wheel-stack > svg')];
-        return wheels.length === 4 && new Set(wheels.map(wheel => wheel.getBoundingClientRect().top)).size === rows;
-      }, targetRows);
+        const bounds = wheels.map(wheel => wheel.getBoundingClientRect());
+        return bounds.length === 4 && new Set(bounds.map(rect => rect.top)).size === rows
+          && bounds.every(rect => rect.width > minWidth);
+      }, { rows: targetRows, minWidth });
       return wheelStack.evaluate(element => {
         const card = element.closest('.card');
         const canvas = card.querySelector('.wheel-progress');
@@ -438,7 +440,7 @@ const assert = require('node:assert/strict');
         };
       });
     }
-    const portrait = await wheelLayout({ width: 500, height: 810 }, 2);
+    const portrait = await wheelLayout({ width: 500, height: 810 }, 2, 220);
     assert.ok(portrait.wheelWidth > 220, 'portrait should use the extra width available in a grid');
     assert.equal(portrait.selection, 'none');
     const landscape = await wheelLayout({ width: 1100, height: 370 }, 4);
