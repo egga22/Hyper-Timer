@@ -22,7 +22,7 @@ function fixture() {
     async query(sql, [user, ...values] = []) {
       const board = boards.get(user);
       if (sql.includes('migration_state')) return { rows: [{ ready: true }] };
-      if (sql.startsWith('SELECT role_original') || sql.startsWith('SELECT 1 FROM timer_accounts')) return { rows: board ? [board] : [] };
+      if (sql.startsWith("SELECT payload->'timers'") || sql.startsWith('SELECT 1 FROM timer_accounts')) return { rows: board ? [board] : [] };
       if (sql.startsWith('SELECT user_id AS')) {
         const key = keys.get(user);
         return { rows: key ? [key] : [] };
@@ -43,9 +43,8 @@ function fixture() {
           .map(({ id, label, scope }) => ({ id, label, scope })) };
       }
       if (sql.startsWith('UPDATE timer_accounts')) {
-        const [patch, revision, hash, requiresWheelRole] = values;
-        if (String(board.revision) !== revision || keys.get(hash)?.userId !== user ||
-            (requiresWheelRole && !['Owner', 'Beta Tester'].includes(board.role_original))) return { rows: [] };
+        const [patch, revision, hash] = values;
+        if (String(board.revision) !== revision || keys.get(hash)?.userId !== user) return { rows: [] };
         board.timers = JSON.parse(patch).timers;
         return { rows: [{ revision: ++board.revision }] };
       }
@@ -101,16 +100,16 @@ test('MCP credentials isolate boards and support scoped, revision-checked timer 
   })).structuredContent;
   assert.equal(standardChanged.timer.name, 'Standard focus');
   const standardList = (await call(standard, 'list_timers')).structuredContent;
-  assert.deepEqual(standardList.timers.map(timer => timer.name), ['Standard focus']);
-  assert.equal((await call(standard, 'get_timer', { id: 'retained-wheel' })).isError, true);
+  assert.deepEqual(standardList.timers.map(timer => timer.name), ['Previously authorized Wheel', 'Standard focus']);
+  assert.equal((await call(standard, 'get_timer', { id: 'retained-wheel' })).structuredContent.timer.id, 'retained-wheel');
   assert.equal((await call(standard, 'update_timer', {
     id: 'retained-wheel', revision: standardList.revision, changes: { name: 'Renamed' }
-  })).isError, true);
+  })).structuredContent.timer.name, 'Renamed');
   assert.equal((await call(standard, 'update_wheel_forecast', {
-    id: 'retained-wheel', revision: standardList.revision,
+    id: 'retained-wheel', revision: String(boards.get('standard').revision),
     forecast: { version: 1, start: '2026-12-01T00:00:00Z', intervals: [], tailRatePerHour: 1 }
   })).isError, true);
-  assert.equal(boards.get('standard').timers[0].name, 'Previously authorized Wheel');
+  assert.equal(boards.get('standard').timers[0].name, 'Renamed');
   const created = (await call(owner, 'create_timer', args)).structuredContent;
   assert.equal(created.timer.durationSeconds, 120);
   assert.deepEqual((await call(beta, 'list_timers')).structuredContent.timers.map(timer => timer.id), ['beta-only', 'beta-wheel']);
@@ -147,8 +146,8 @@ test('MCP credentials isolate boards and support scoped, revision-checked timer 
   await keysApi('owner', action);
   await assert.rejects(call(owner, 'list_timers'), /valid Hyper-Timer connection/);
   boards.get('beta').role_original = 'Standard';
-  assert.deepEqual((await call(beta, 'list_timers')).structuredContent.timers.map(timer => timer.id), ['beta-only']);
-  assert.equal((await call(beta, 'get_timer', { id: 'beta-wheel' })).isError, true);
+  assert.deepEqual((await call(beta, 'list_timers')).structuredContent.timers.map(timer => timer.id), ['beta-only', 'beta-wheel']);
+  assert.equal((await call(beta, 'get_timer', { id: 'beta-wheel' })).structuredContent.timer.id, 'beta-wheel');
 });
 
 test('OpenAI can verify the server domain without a cloud session or database', async () => {

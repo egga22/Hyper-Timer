@@ -5,7 +5,6 @@ import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { SaxesParser } from 'saxes';
 import { bodyLimit } from 'hono/body-limit';
-import { isWheelRole } from './wheel-gmail.mjs';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ENTRIES = 1000;
@@ -209,7 +208,7 @@ async function verifyEntries({ model, prompt }, entries, apiKey) {
   return new Set(approved);
 }
 
-export function addWheelRss(app, { pool, auth, readFeed = fetchFeed, verify = verifyEntries }) {
+export function addWheelRss(app, { auth, readFeed = fetchFeed, verify = verifyEntries }) {
   const cache = new Map();
   const pending = new Map();
   const verdicts = new Map();
@@ -246,8 +245,6 @@ export function addWheelRss(app, { pool, auth, readFeed = fetchFeed, verify = ve
   async function handleFeed(c) {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return c.json({ error: 'Sign in to Hyper Timer first.' }, 401);
-    const { rows } = await pool.query('SELECT role_original FROM timer_accounts WHERE user_id = $1', [session.user.id]);
-    if (!isWheelRole(rows[0]?.role_original)) return c.json({ error: 'Wheel requires Owner or Beta Tester access.' }, 403);
     const action = c.req.param('action');
     if (!['validate', 'matches', 'test'].includes(action)) return c.json({ error: 'Unknown feed action.' }, 404);
     const body = await c.req.json().catch(() => null);
