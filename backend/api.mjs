@@ -1,4 +1,5 @@
-import { addWheelGmail } from './wheel-gmail.mjs';
+import { addTimerMcp } from './timer-mcp.mjs';
+import { addWheelGmail, isWheelRole } from './wheel-gmail.mjs';
 import { addWheelRss } from './wheel-rss.mjs';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -24,11 +25,15 @@ export function safeAccount(row) {
     timers: row.payload.timers ?? [], Settings: row.payload.Settings ?? row.payload.settings ?? row.payload.preferences,
     preferences: row.payload.preferences, last_modified: row.payload.last_modified, revision: String(row.revision) };
 }
-export function createApp({ pool, auth, origins, signupsEnabled = false }) {
+export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = null }) {
   const app = new Hono();
+  const mcpOrigin = mcp?.oauth ? new URL(mcp.apiUrl).origin : null;
+  const accountResponse = row => mcp && isWheelRole(row.role_original)
+    ? { ...safeAccount(row), agentConnections: true } : safeAccount(row);
   app.use('*', async (c, next) => {
     const origin = c.req.header('origin');
-    if (origin && !origins.includes(origin)) return c.json({ error: 'Origin not allowed' }, 403);
+    const consent = c.req.path === '/mcp/oauth/authorize' && origin === mcpOrigin;
+    if (origin && !consent && !origins.includes(origin)) return c.json({ error: 'Origin not allowed' }, 403);
     c.header('Cache-Control', 'no-store');
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
@@ -79,6 +84,10 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
     await next();
   });
   app.get('/account', async c => {
+    if (c.req.query('revisionOnly') === 'true') {
+      const { rows } = await pool.query('SELECT revision FROM timer_accounts WHERE user_id = $1', [c.get('userId')]);
+      return c.json({ revision: rows[0] ? String(rows[0].revision) : null });
+    }
     const { rows } = await pool.query('SELECT * FROM timer_accounts WHERE user_id = $1', [c.get('userId')]);
     if (!rows[0]) {
       // A new authenticated signup gets Standard only. Existing imports always have a row.
@@ -86,9 +95,9 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
       await pool.query(`INSERT INTO timer_accounts(user_id,legacy_id,email_original,role_original,payload)
         VALUES($1,$1,$2,'"Standard"'::jsonb,'{"timers":[]}'::jsonb) ON CONFLICT DO NOTHING`, [c.get('userId'), session.user.email]);
       const result = await pool.query('SELECT * FROM timer_accounts WHERE user_id = $1', [c.get('userId')]);
-      return c.json(safeAccount(result.rows[0]));
+      return c.json(accountResponse(result.rows[0]));
     }
-    return c.json(safeAccount(rows[0]));
+    return c.json(accountResponse(rows[0]));
   });
   app.patch('/account', async c => {
     let body;
@@ -98,10 +107,11 @@ export function createApp({ pool, auth, origins, signupsEnabled = false }) {
     const { rows } = await pool.query(`UPDATE timer_accounts SET payload = payload || $2::jsonb, revision = revision + 1, updated_at = now()
       WHERE user_id = $1 AND revision = $3::bigint RETURNING *`, [c.get('userId'), JSON.stringify(body), revision]);
     if (!rows[0]) return c.json({ error: 'Cloud data changed. Sync before saving again.' }, 409);
-    return c.json(safeAccount(rows[0]));
+    return c.json(accountResponse(rows[0]));
   });
   addWheelRss(app, { pool, auth });
   addWheelGmail(app, { pool, auth, origins });
+  if (mcp) addTimerMcp(app, { pool, auth, ...mcp });
   app.onError((_error, c) => c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));
   return app;
 }

@@ -557,11 +557,17 @@ function getRun(timer, user) {
   const override = localMinimums(user, timer.id);
   let config = original;
   if (override && COLORS.some(color => override[color] !== original.minimums[color])) {
-    const forecast = compileForecast(original.model);
-    const schedule = { ...original, week: parseWeeklyRules(original.schedule) };
-    const planned = planFixedSchedule(forecast, () => spinTimes(schedule, original.nextAt - 1),
-      original.lastAt, override, original.animation.duration, original.animation.mode, original.lastEnd);
-    config = { ...original, minimums: override, ...planned };
+    try {
+      const forecast = compileForecast(original.model);
+      const schedule = { ...original, week: parseWeeklyRules(original.schedule) };
+      const planned = planFixedSchedule(forecast, () => spinTimes(schedule, original.nextAt - 1),
+        original.lastAt, override, original.animation.duration, original.animation.mode, original.lastEnd);
+      config = { ...original, minimums: override, ...planned };
+    } catch (error) {
+      // A cloud forecast is checked against the account's stack. This device's
+      // wedge settings can still be used when a later forecast supports them.
+      if (!original.forecastUpdatedAt) throw error;
+    }
   }
   const stored = run.stored;
   if (stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
@@ -574,10 +580,12 @@ function getRun(timer, user) {
     delete stored.finalQueued;
   }
   run.config = config;
-  run.source = original;
   run.forecast = compileForecast(config.model);
   run.schedule = { ...config, week: parseWeeklyRules(config.schedule) };
   const state = run.stored;
+  if (original.forecastUpdatedAt && state.lastAt >= config.nextAt) {
+    state.lastEnd = state.lastAt + config.total;
+  }
   const motionKey = JSON.stringify([config.nextAt, config.model, config.minimums, config.count, config.animation]);
   if (state.motionKey !== motionKey) {
     const random = wheelRandom(run.timerId, config.nextAt, 'initial');
@@ -599,6 +607,7 @@ function getRun(timer, user) {
     saveRun(run);
   }
   run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, state.lastAt, state.lastEnd)).next().value;
+  run.source = original;
   return run;
 }
 
@@ -792,12 +801,13 @@ export function updateWheels(cards, timer, user, paintProgress) {
       }
     }
     if (run.nextAt && !queued && !state.terminal) {
-      const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
-      if (view.shownAt !== run.nextAt && !run.playing) {
+      if ((view.shownAt !== run.nextAt || view.shownConfig !== run.config) && !run.playing) {
+        const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
         const current = planOutcome(nextOdds, run.config.minimums, run.config.count, false, () => 0);
         makeStack(view.stack, current, timer.wheel.colors, state.scheduledAngles);
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(nextOdds.logGreen));
         view.shownAt = run.nextAt;
+        view.shownConfig = run.config;
       }
       if (waiting) {
         const remaining = Math.max(0, run.nextAt - now);

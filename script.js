@@ -501,6 +501,7 @@
   let timers = [];
   let templates = [];
   let editId = null;
+  let editorTimerSignature;
   let editorSourceTemplate = null;
   let editingTemplate = false;
 
@@ -591,7 +592,7 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=13");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=14");
   function canUseWheel() {
     return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
   }
@@ -2255,6 +2256,7 @@
           }
           delete currentUser._id;
           currentUser.role = ROLE_STANDARD;
+          delete currentUser.agentConnections;
           delete currentUser.Role;
           localStorage.setItem(KEY_USER, JSON.stringify(currentUser));
         }
@@ -3350,6 +3352,7 @@
       smartMethod: "manifold", smartUrl: ""
     };
 
+    editorTimerSignature = id && currentUser?.agentConnections ? timerSyncIndex([draft]).get(String(id)) : undefined;
     hasTimerFullscreenOverride = Array.isArray(draft.fullscreenControls);
     $("#timerFullscreenSection").open = false;
     fillFullscreenControls($("#timerFullscreenControls"), effectiveFullscreenControls(draft));
@@ -3514,12 +3517,105 @@
       settingsBtn.title = isLoggedIn ? `Settings (${role})` : "Settings";
       settingsBtn.dataset.role = role;
     }
+    const agentSection = $("#settingsAgentSection");
+    if (agentSection) {
+      agentSection.hidden = !currentUser?.agentConnections || !canUseWheel();
+      if (agentSection.hidden) {
+        agentSection.open = false;
+        clearAgentKey();
+      }
+    }
     toggleProAccessNotice(false);
     enforceProModeEligibility(false);
     updateDefaultSettingsSection();
     updateLoopFeatureToggle();
     updatePercentHoverToggle();
     updateLoopingSectionVisibility();
+  }
+
+  function clearAgentKey() {
+    $("#settingsAgentKey").value = "";
+    $("#settingsAgentNew").hidden = true;
+  }
+
+  const agentSection = $("#settingsAgentSection");
+  if (agentSection) {
+    const status = $("#settingsAgentStatus");
+    const create = $("#settingsAgentCreate");
+    const label = $("#settingsAgentLabel");
+    const keyList = $("#settingsAgentKeys");
+    let busy = false;
+    const isCurrent = account => currentUser?.id === account && agentSection.open && settingsDialog.open;
+    async function loadKeys(account) {
+      const { url, keys } = await cloud.agentConnections();
+      if (!isCurrent(account)) return;
+      $("#settingsAgentUrl").value = url;
+      keyList.replaceChildren(...keys.map(key => {
+        const row = document.createElement("p");
+        const permission = key.scope === "timers:write" ? "View and edit" : "View only";
+        row.append(`${key.label} · ${permission} · Expires ${new Date(key.expiresAt).toLocaleDateString()} `);
+        const revoke = document.createElement("button");
+        revoke.className = "btn";
+        revoke.type = "button";
+        revoke.textContent = "Revoke";
+        revoke.setAttribute("aria-label", `Revoke ${key.label}`);
+        revoke.addEventListener("click", () => keyAction({ action: "revoke", id: key.id }, "Connection revoked."));
+        row.append(revoke);
+        return row;
+      }));
+    }
+
+    async function keyAction(body, message) {
+      if (busy || !currentUser?.agentConnections) return;
+      busy = create.disabled = true;
+      const account = currentUser.id;
+      status.textContent = "";
+      try {
+        if (body) {
+          clearAgentKey();
+          const result = await cloud.agentConnections(body);
+          if (!isCurrent(account)) return;
+          if (result.key) {
+            $("#settingsAgentKey").value = result.key;
+            $("#settingsAgentNew").hidden = false;
+            label.value = "";
+          }
+          status.textContent = message;
+        }
+        await loadKeys(account);
+      } catch (error) {
+        if (isCurrent(account)) status.textContent = error.message;
+      } finally { busy = create.disabled = false; }
+    }
+
+    agentSection.addEventListener("toggle", () => {
+      if (agentSection.open) keyAction();
+      else clearAgentKey();
+    });
+    settingsDialog.addEventListener("close", () => {
+      agentSection.open = false;
+      clearAgentKey();
+      keyList.replaceChildren();
+      status.textContent = "";
+    });
+    create.addEventListener("click", () => {
+      if (!label.value.trim()) {
+        status.textContent = "Enter a connection name.";
+        label.focus();
+        return;
+      }
+      keyAction({ action: "create", label: label.value, scope: $("#settingsAgentScope").value }, "Connection key created.");
+    });
+    $("#settingsAgentCopy").addEventListener("click", async () => {
+      const input = $("#settingsAgentKey");
+      try {
+        await navigator.clipboard.writeText(input.value);
+        if (agentSection.open) status.textContent = "Connection key copied.";
+      } catch {
+        input.select();
+        status.textContent = "Copy the selected connection key.";
+      }
+    });
   }
 
   function openSettingsDialog() {
@@ -3661,7 +3757,8 @@
   async function finishAccountLogin(user) {
     verifiedTimerBoard = false;
     timerSyncEpoch++;
-    currentUser = { id: user._id, email: user.email, role: extractRoleFromRecord(user) };
+    currentUser = { id: user._id, email: user.email, role: extractRoleFromRecord(user),
+      agentConnections: user.agentConnections === true };
     localStorage.removeItem(syncStorageKey("base", currentUser.id));
     localStorage.setItem("hyperTimer_sync_boardAccount", currentUser.id);
     cloudAccountMissing = false;
@@ -3885,8 +3982,10 @@
         render();
       }
       const role = extractRoleFromRecord(remote);
-      if (currentUser.role !== role) {
+      const agentConnections = remote.agentConnections === true;
+      if (currentUser.role !== role || currentUser.agentConnections !== agentConnections) {
         currentUser.role = role;
+        currentUser.agentConnections = agentConnections;
         localStorage.setItem(KEY_USER, JSON.stringify(currentUser));
         updateUIForLoginState();
         render();
@@ -4063,10 +4162,20 @@
     record.splitSettings = null;
   }
 
+  function timerChangedWhileEditing() {
+    if (editorTimerSignature === undefined) return false;
+    const current = timers.find(timer => timer.id === editId);
+    if (current && timerSyncIndex([current]).get(String(editId)) === editorTimerSignature) return false;
+    const status = $("#templateEditorStatus");
+    status.hidden = false;
+    status.textContent = "This timer changed during editing. Reopen it to edit the latest version.";
+    return true;
+  }
+
   let timerSaveInProgress = false;
   $("#saveBtn").addEventListener("click", async (e)=>{
     e.preventDefault();
-    if (timerSaveInProgress || templateSaving) return;
+    if (timerSaveInProgress || templateSaving || timerChangedWhileEditing()) return;
     if (editingTemplate) {
       e.stopPropagation();
       $("#saveBtn").disabled = true;
@@ -4083,6 +4192,7 @@
         const wheelId = existing?.id || uid("t_");
         const countdownSettings = wheelCountdownEditor.read();
         const wheel = await wheelEditor.save(existing, wheelId);
+        if (timerChangedWhileEditing()) return;
         wheel.countdownSettings = countdownSettings;
         const record = {
           ...existing, id: wheelId, name: f.name.value.trim() || "Wheel timer",
@@ -4250,6 +4360,7 @@
       }
       ensureProSplitState(record);
     }
+    if (timerChangedWhileEditing()) return;
     const i = timers.findIndex(x=>x.id===record.id);
     if (i>=0) timers[i] = { ...timers[i], _firedMap:{}, _kMap:{}, ...record };
     else timers.push(record);
@@ -5281,6 +5392,16 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   window.addEventListener("online", () => syncTimers().then(() => refreshSmartTimers()));
+  setInterval(async () => {
+    if (!currentUser?.agentConnections || !verifiedTimerBoard || syncInFlight || editor.open || !navigator.onLine) return;
+    const account = currentUser.id;
+    const epoch = timerSyncEpoch;
+    try {
+      if (await cloud.boardRevisionChanged() && !editor.open && account === currentUser?.id && epoch === timerSyncEpoch) {
+        await syncTimers();
+      }
+    } catch { /* The next check or manual sync can retry. */ }
+  }, 30_000);
   let hiddenWheelChecks;
   document.addEventListener("visibilitychange", () => {
     clearInterval(hiddenWheelChecks);
