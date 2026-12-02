@@ -199,7 +199,8 @@
   }
 
   async function tryEnterNativeFullscreen(card){
-    if (!card) return false;
+    // In-page fullscreen survives screen lock on touch-first devices.
+    if (!card || window.matchMedia("(hover: none) and (pointer: coarse)").matches) return false;
     const request = card.requestFullscreen || card.webkitRequestFullscreen || card.msRequestFullscreen;
     if (!request) return false;
     try {
@@ -4612,72 +4613,24 @@
 
   function render(){
     $("#deletedOpen").hidden = !readDeletedTimers().length;
-    // Remember which timer and split style was in fullscreen
-    let fullscreenTimerId = null;
-    let fullscreenSplitStyle = null;
-    let wasNativeFullscreen = false;
-    
-    // Check for fallback fullscreen first
-    if (fallbackFullscreenCard) {
-      fullscreenTimerId = fallbackFullscreenCard.dataset.id;
-      fullscreenSplitStyle = fallbackFullscreenCard.dataset.proPart || null;
-      deactivateFallbackFullscreen(fallbackFullscreenCard);
-    }
-    
-    // Check for native fullscreen (this takes priority if both exist)
-    const nativeFS = activeNativeFullscreenElement();
-    if (nativeFS && nativeFS.classList.contains('card')) {
-      fullscreenTimerId = nativeFS.dataset.id;
-      fullscreenSplitStyle = nativeFS.dataset.proPart || null;
-      wasNativeFullscreen = true;
-      // Note: When grid.innerHTML="" runs, the browser will automatically exit
-      // native fullscreen because the DOM element is destroyed. We'll restore
-      // as fallback fullscreen since we can't programmatically restore native.
-    }
-    
+    const active = fallbackFullscreenCard || activeNativeFullscreenElement();
+    const fullscreenCard = active?.parentElement === grid ? active : null;
+
     $("#pairOpen").hidden = !userCanUseProMode();
     $("#pairOpen").disabled = timers.length < 2;
-    grid.innerHTML = "";
     const visible = [...timers].sort((a,b) =>
       Number(b.pinned === true) - Number(a.pinned === true) || remainingMs(a) - remainingMs(b)
     );
-    visible.forEach(t => {
-      const cards = buildTimerCards(t);
-      cards.forEach(card => grid.appendChild(card));
-    });
-    
-    // Helper to check if a card matches the expected split style
-    function matchesSplitStyle(card, expectedSplitStyle) {
-      if (expectedSplitStyle) {
-        return card.dataset.proPart === expectedSplitStyle;
-      }
-      return !card.dataset.proPart || card.dataset.proPart === '';
-    }
-    
-    if ($("#pairScreen").open) renderPair();
+    grid.replaceChildren(...visible.flatMap(buildTimerCards));
 
-    // Restore fullscreen if there was one
-    if (fullscreenTimerId) {
-      // Safely find the card by iterating through cards instead of using template literals in selectors
-      const cards = Array.from(grid.querySelectorAll('.card'));
-      const targetCard = cards.find(card => {
-        const matchesId = card.dataset.id === fullscreenTimerId;
-        return matchesId && matchesSplitStyle(card, fullscreenSplitStyle);
-      });
-      
-      if (targetCard) {
-        // Native fullscreen can't be restored programmatically after DOM destruction
-        // Always restore as fallback fullscreen
-        // Small delay to ensure DOM is fully rendered
-        requestAnimationFrame(() => {
-          activateFallbackFullscreen(targetCard);
-        });
-      } else {
-        // Timer or split style no longer exists - fullscreen is lost
-        // This can happen if timer is deleted or split styles change
-        console.log("Fullscreen timer no longer exists after render");
-      }
+    if (fullscreenCard) {
+      const target = [...grid.children].find(card => card.dataset.id === fullscreenCard.dataset.id
+        && card.dataset.proPart === fullscreenCard.dataset.proPart);
+      if (target) activateFallbackFullscreen(target);
+      else if (fallbackFullscreenCard) deactivateFallbackFullscreen();
     }
+
+    if (pairScreen.open) renderPair();
   }
 
   function makeCanvas(size){ const cvs=document.createElement("canvas"); cvs.width=size*2; cvs.height=size*2; cvs.style.width="100%"; cvs.style.height="100%"; return cvs; }
@@ -5591,14 +5544,46 @@
   const pairSecond = $("#pairSecond");
   const pairStart = $("#pairStart");
   let displayedPair = [];
-  $("#pairOpen").addEventListener("click", () => {
-    if (!userCanUseProMode()) return;
+  const pairOpen = $("#pairOpen");
+  const pairStorageKey = () => `hyperTimer_split_${currentUser?.id || "local"}`;
+
+  function pairBoardTimers() {
+    const byId = new Map(timers.map(timer => [String(timer.id), timer]));
+    return [...groupTimerCards(grid).keys()].map(id => byId.get(id));
+  }
+
+  function lastSplit(board) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(pairStorageKey()));
+      if (Array.isArray(saved)) return board.map(timer => String(timer.id)).filter(id => saved.includes(id));
+    } catch (error) {
+      console.warn("Could not read the last split", error);
+    }
+    return [];
+  }
+
+  function openPairPicker(board, saved) {
+    const ids = [...saved, ...board.map(timer => String(timer.id)).filter(id => !saved.includes(id))];
     [pairFirst, pairSecond].forEach((select, index) => {
-      select.replaceChildren(...timers.map(timer => new Option(timer.name || "Untitled", timer.id)));
-      select.selectedIndex = index;
+      select.replaceChildren(...board.map(timer => new Option(timer.name || "Untitled", timer.id)));
+      select.value = ids[index];
     });
     updatePairStart();
     $("#pairPicker").showModal();
+  }
+
+  pairOpen.addEventListener("click", () => {
+    if (!userCanUseProMode() || timers.length < 2) return;
+    const board = pairBoardTimers();
+    openPairPicker(board, lastSplit(board));
+  });
+  pairOpen.addEventListener("contextmenu", event => {
+    if (!userCanUseProMode() || timers.length < 2) return;
+    event.preventDefault();
+    const board = pairBoardTimers();
+    const saved = lastSplit(board);
+    if (saved.length === 2) openPairScreen(saved, { theater: true });
+    else openPairPicker(board, saved);
   });
   function updatePairStart() {
     pairStart.disabled = !pairFirst.value || !pairSecond.value || pairFirst.value === pairSecond.value;
@@ -5619,20 +5604,27 @@
     pairCards.replaceChildren(...cards);
     cards.forEach(scheduleFullscreenRedraw);
   }
-  pairStart.addEventListener("click", async () => {
-    displayedPair = [pairFirst.value, pairSecond.value];
-    $("#pairPicker").close();
+  async function openPairScreen(ids, { theater = false } = {}) {
+    displayedPair = ids;
     renderPair();
     pairScreen.showModal();
-    if (pairStage.requestFullscreen) {
-      try {
-        await pairStage.requestFullscreen();
-        pairNative = document.fullscreenElement === pairStage;
-      } catch (error) {
-        // The full-viewport dialog also works when native fullscreen is unavailable.
-      }
-    }
+    if (!theater) pairNative = await tryEnterNativeFullscreen(pairStage)
+      && activeNativeFullscreenElement() === pairStage;
     [...pairCards.children].forEach(scheduleFullscreenRedraw);
+  }
+
+  pairStart.addEventListener("click", () => {
+    if (!userCanUseProMode()) return;
+    const ids = pairBoardTimers().map(timer => String(timer.id))
+      .filter(id => id === pairFirst.value || id === pairSecond.value);
+    if (ids.length !== 2) return;
+    try {
+      localStorage.setItem(pairStorageKey(), JSON.stringify(ids));
+    } catch (error) {
+      console.warn("Could not save the last split", error);
+    }
+    $("#pairPicker").close();
+    openPairScreen(ids);
   });
   document.addEventListener("fullscreenchange", () => {
     if (pairNative && document.fullscreenElement !== pairStage) {
