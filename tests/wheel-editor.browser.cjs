@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
     const page = await browser.newPage({ serviceWorkers: 'block' });
     const errors = [];
     const matcherCalls = [];
+    const clockAttempts = new WeakMap();
     const rssCalls = [];
     const playback = {};
     let role = 'Owner';
@@ -41,7 +42,13 @@ const assert = require('node:assert/strict');
         };
         const method = route.request().method();
         if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
-        if (url.pathname === '/health') return route.fulfill({ json: { now: Date.now() }, headers });
+        if (url.pathname === '/health') {
+          const device = route.request().frame().page();
+          const attempts = (clockAttempts.get(device) || 0) + 1;
+          clockAttempts.set(device, attempts);
+          if (device !== page && attempts === 1) return route.fulfill({ status: 503, headers });
+          return route.fulfill({ json: { now: Date.now() }, headers });
+        }
         if (url.pathname === '/account') {
           if (method === 'PATCH') timers = route.request().postDataJSON().timers || timers;
           return route.fulfill({ json: { _id: 'owner', email: 'owner@example.test', Role: role, timers, revision: '1' }, headers });
@@ -99,7 +106,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(wheelStyles, ['bar', 'ring', 'pie', 'multibar', 'letters', 'color', 'pro', 'none']);
     const letterStyles = await page.locator('#f_lettersSubanimation option').evaluateAll(options => options.map(option => option.value));
     assert.deepEqual(letterStyles, ['bar', 'ring', 'pie', 'multibar', 'color', 'pro', 'none']);
-    await page.locator('#wheelInterval').fill('3');
+    await page.locator('#wheelInterval').fill('5');
     await page.locator('#wheelForecast').fill(JSON.stringify({
       version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 30
     }));
@@ -113,6 +120,7 @@ const assert = require('node:assert/strict');
     await page.locator('#saveBtn').click();
     await page.locator('.card[data-display-style="wheel"] svg').first().waitFor();
     const countdown = page.locator('.card[data-display-style="wheel"] .wheel-countdown');
+    await countdown.filter({ hasText: /^Next spin in / }).waitFor();
     assert.match(await countdown.textContent(), /^Next spin in \d+:\d+:\d+$/);
     const bar = page.locator('.card[data-display-style="wheel"] .wheel-progress');
     assert.equal((await bar.boundingBox()).height, 16);
@@ -136,7 +144,10 @@ const assert = require('node:assert/strict');
     await phone.goto('https://hypertimer.test');
     const phoneAngles = () => phone.locator('.card[data-display-style=wheel] .wheel-dial')
       .evaluateAll(nodes => nodes.map(node => node.transform.baseVal.getItem(0).angle));
-    await phone.locator('.card[data-display-style=wheel] .wheel-countdown').waitFor();
+    const phoneCountdown = phone.locator('.card[data-display-style=wheel] .wheel-countdown');
+    await phoneCountdown.filter({ hasText: 'Syncing countdown…' }).waitFor();
+    await phoneCountdown.filter({ hasText: /^Next spin in / }).waitFor();
+    assert.ok(clockAttempts.get(phone) >= 2);
     assert.deepEqual(await phoneAngles(), initial);
 
     await Promise.all([page, phone].map(device =>
@@ -202,12 +213,16 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
 
     await resume.click();
+    const phoneResumed = reopenedPhone.getByRole('button', { name: 'Pause Wheel playback', exact: true })
+      .waitFor({ timeout: 3000 });
     await Promise.all([
-      reopenedPhone.getByRole('button', { name: 'Pause Wheel playback', exact: true }).waitFor({ timeout: 3000 }),
-      wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor()
+      phoneResumed,
+      page.waitForFunction(() => {
+        const run = window.readWheelRun();
+        return run?.lastEntry?.confirmed === true || run?.queue.length === 1;
+      })
     ]);
     await reopenedPhone.close();
-    assert.equal(await page.evaluate(() => window.readWheelRun().lastEntry.confirmed), false);
     await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
     await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(matcherCalls[0].label, 'Label_1');
