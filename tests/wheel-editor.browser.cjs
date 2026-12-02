@@ -446,6 +446,7 @@ const assert = require('node:assert/strict');
     assert.equal(savedStack.items[0].style, 'ring');
     assert.equal(savedStack.items[1].settings.stack.layout, 'horizontal');
     const pausedTimer = structuredClone(timers[0]);
+    const pausedRunKey = runKey.slice(0, -pausedTimer.id.length) + 'paused-letters';
     pausedTimer.id = 'paused-letters';
     pausedTimer.name = 'Paused Letters';
     Object.assign(pausedTimer.wheel, {
@@ -468,7 +469,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.nextAt, lastEnd: timer.wheel.nextAt + timer.wheel.total,
         terminal: undefined
       }));
-    }, { timer: pausedTimer, run: queuedRun, key: runKey.slice(0, -timers[0].id.length) + pausedTimer.id });
+    }, { timer: pausedTimer, run: queuedRun, key: pausedRunKey });
     await pausedPage.route('**/*', mockSite);
     await pausedPage.goto('https://hypertimer.test');
     const pausedCard = pausedPage.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Paused Letters' });
