@@ -34,7 +34,7 @@
       signal: AbortSignal.timeout(2500)
     }),
     wheelClock: () => request('/health', { anonymous: true, signal: AbortSignal.timeout(2000) }),
-    wheel: (path, body) => request('/api/wheel/' + path, body ? { method: 'POST', body } : {}),
+    wheel: (path, body, signal) => request('/api/wheel/' + path, { ...(body ? { method: 'POST', body } : {}), signal }),
     hasSession: () => !!localStorage.getItem(TOKEN_KEY),
     async login(email, password) {
       factorChallenge = null;
