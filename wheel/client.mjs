@@ -176,10 +176,21 @@ function readColors() {
   return Object.fromEntries(COLORS.map(color => [color, field(colorField(color)).value]));
 }
 
-function readEditor(existing, preview) {
+function shiftForecast(model, offset) {
+  const move = date => new Date(Date.parse(date) + offset).toISOString();
+  return {
+    ...model,
+    start: move(model.start),
+    intervals: model.intervals.map(interval => ({ ...interval, end: move(interval.end) }))
+  };
+}
+
+function readEditor(existing, preview, { now = Date.now(), templateDefaults = null } = {}) {
   const settings = existing?.wheel;
-  const now = Date.now();
-  const cutoff = +new Date(field('Cutoff').value);
+  const cutoffValue = field('Cutoff').value;
+  let cutoff = +new Date(cutoffValue);
+  if (templateDefaults?.cutoff === cutoffValue) cutoff = now + templateDefaults.cutoffAfter;
+  else if (settings?.cutoff > now && +new Date(dateInput(settings.cutoff)) === cutoff) cutoff = settings.cutoff;
   if (!(cutoff > now)) throw new Error('Choose a cutoff in the future.');
   const interval = Math.round(+field('Interval').value * 1000);
   const schedule = field('Schedule').value;
@@ -189,7 +200,9 @@ function readEditor(existing, preview) {
   const original = isRestore ? null : field('Temporary').checked ? settings?.original || previous : null;
   const offset = (isRestore ? settings?.original?.offset : unchanged ? previous.offset : null) ?? -new Date().getTimezoneOffset();
   const anchor = (isRestore ? settings?.original?.anchor : unchanged ? previous.anchor : null) ?? now;
-  const model = JSON.parse(field('Forecast').value);
+  const forecastValue = field('Forecast').value;
+  const model = templateDefaults?.forecast === forecastValue
+    ? shiftForecast(templateDefaults.model, now - templateDefaults.referenceTime) : JSON.parse(forecastValue);
   const forecast = compileForecast(model);
   const label = field('Label').value;
   if (!preview && !label) throw new Error('Connect Gmail and choose a label.');
@@ -217,11 +230,26 @@ function readEditor(existing, preview) {
   };
 }
 
+function makeWheelTemplate(config) {
+  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings } = config;
+  return {
+    referenceTime: startedAt, cutoffAfter: cutoff - startedAt, model, interval, schedule,
+    animation, colors, minimums, countdown, countdownSettings
+  };
+}
+
+export function templateFromTimer(timer, user) {
+  const minimums = localMinimums(user, timer.id) ?? timer.wheel.minimums;
+  return makeWheelTemplate({ ...timer.wheel, minimums });
+}
+
 export function setupEditor() {
   let editing;
   let owner;
+  let templateDefaults;
+  let templateReference;
   let labelLoad = 0;
-  async function loadLabels(selected = editing?.wheel?.label) {
+  async function loadLabels(selected = field('Label').value || editing?.wheel?.label) {
     const call = ++labelLoad;
     try {
       const data = await gmail('labels');
@@ -273,7 +301,7 @@ export function setupEditor() {
   };
   field('Validate').onclick = () => {
     try {
-      const config = readEditor(editing, true);
+      const config = readEditor(editing, true, { now: templateReference, templateDefaults });
       const forecast = compileForecast(config.model);
       const odds = forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt);
       const outcome = planOutcome(odds, config.minimums, config.count, false);
@@ -293,50 +321,69 @@ export function setupEditor() {
     }
   }
   $('wheelEditor').addEventListener('input', previewWedges);
+  function loadAppearance(settings, minimums = settings?.minimums) {
+    field('Duration').value = (settings?.animation?.duration ?? 1000) / 1000;
+    field('DurationMode').value = settings?.animation?.mode || 'per-wheel';
+    field('MinDegrees').value = settings?.animation?.minDegrees ?? 360;
+    field('MaxDegrees').value = settings?.animation?.maxDegrees ?? 1080;
+    const baseMinimum = minimums?.green ?? .05;
+    field('Minimum').value = +(baseMinimum * 100).toFixed(6);
+    for (const color of COLORS) {
+      field(colorField(color)).value = settings?.colors?.[color] ?? DEFAULT_COLORS[color];
+      const value = minimums?.[color];
+      const fallback = color === 'yellow' ? .05 : baseMinimum;
+      field('Minimum' + colorField(color)).value = value !== undefined && value !== fallback ? +(value * 100).toFixed(6) : '';
+    }
+    field('EditorPreview').replaceChildren();
+    field('EditorStatus').textContent = '';
+    previewWedges();
+  }
   return {
-    open(timer, userId) {
+    open(timer, userId, template, editingTemplate) {
       editing = timer;
       owner = userId;
-      const settings = timer?.wheel;
+      const settings = timer?.wheel || template;
       const now = Date.now();
-      field('Cutoff').value = dateInput(settings?.cutoff > now ? settings.cutoff : now + 7 * 86400000);
+      const cutoff = template ? Math.ceil((now + template.cutoffAfter) / 1000) * 1000 : settings?.cutoff;
+      field('Cutoff').value = dateInput(cutoff > now ? cutoff : now + 7 * 86400000);
       field('Interval').value = (settings?.interval ?? 3600000) / 1000;
       field('Schedule').value = settings?.schedule || '';
-      field('Forecast').value = JSON.stringify(settings?.model ?? {
+      const model = template ? shiftForecast(template.model, now - template.referenceTime) : settings?.model;
+      field('Forecast').value = JSON.stringify(model ?? {
         version: 1, start: new Date(now).toISOString(), intervals: [], tailRatePerHour: .01
       }, null, 2);
-      field('Duration').value = (settings?.animation.duration ?? 1000) / 1000;
-      field('DurationMode').value = settings?.animation.mode || 'per-wheel';
-      field('MinDegrees').value = settings?.animation.minDegrees ?? 360;
-      field('MaxDegrees').value = settings?.animation.maxDegrees ?? 1080;
+      templateReference = editingTemplate ? now : undefined;
+      templateDefaults = template ? {
+        ...template, cutoff: field('Cutoff').value, forecast: field('Forecast').value
+      } : null;
       const selectedMinimums = (timer && localMinimums(owner, timer.id)) || settings?.minimums;
-      const baseMinimum = selectedMinimums?.green ?? .05;
-      field('Minimum').value = +(baseMinimum * 100).toFixed(6);
-      for (const color of COLORS) {
-        field(colorField(color)).value = settings?.colors[color] ?? DEFAULT_COLORS[color];
-        const value = selectedMinimums?.[color];
-        const fallback = color === 'yellow' ? .05 : baseMinimum;
-        field('Minimum' + colorField(color)).value = value !== undefined && value !== fallback ? +(value * 100).toFixed(6) : '';
-      }
+      loadAppearance(settings, selectedMinimums);
       field('Temporary').checked = !!settings?.original;
       delete field('Temporary').dataset.revert;
       field('Revert').hidden = !settings?.original;
-      field('EditorPreview').replaceChildren();
       field('Matches').replaceChildren();
-      field('EditorStatus').textContent = '';
-      previewWedges();
-      void loadLabels();
+      field('Label').replaceChildren(new Option('Choose a label', ''));
+      field('TemplateLabelNote').hidden = !template;
+      if (editingTemplate) ++labelLoad;
+      else void loadLabels(timer?.wheel?.label);
+    },
+    loadAppearance,
+    template(countdownSettings) {
+      return makeWheelTemplate({ ...readEditor(null, true, { now: templateReference, templateDefaults }), countdownSettings });
     },
     async save(timer, id) {
-      const config = readEditor(timer, false);
+      const config = readEditor(timer, false, { templateDefaults });
       await gmail('validate', { label: config.label });
-      localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
       const originalMinimums = timer?.wheel?.minimums;
-      if (!originalMinimums) return config;
+      if (!originalMinimums) {
+        localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
+        return config;
+      }
       const forecast = compileForecast(config.model);
       const schedule = { ...config, week: parseWeeklyRules(config.schedule) };
       const planned = planFixedSchedule(forecast, () => spinTimes(schedule, config.nextAt - 1),
         config.lastAt, originalMinimums, config.animation.duration, config.animation.mode, config.lastEnd);
+      localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
       return { ...config, minimums: originalMinimums, ...planned };
     }
   };
