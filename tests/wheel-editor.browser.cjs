@@ -163,20 +163,19 @@ const assert = require('node:assert/strict');
     assert.ok(clockAttempts.get(phone) >= 2);
     assert.deepEqual(await phoneAngles(), initial);
 
-    await Promise.all([page, phone].map(device =>
-      device.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === false)));
-    await phone.locator('.card[data-display-style=wheel] .wheel-countdown').waitFor();
-    assert.deepEqual(await phoneAngles(), await angles());
-    const timing = device => device.evaluate(() => {
-      const { at, finishedAt } = window.readWheelRun().lastEntry;
-      return { at, finishedAt };
-    });
-    assert.equal((await timing(page)).at, timers[0].wheel.nextAt);
-    assert.deepEqual(await timing(phone), await timing(page));
+    const firstAt = timers[0].wheel.nextAt;
+    const [desktopFirst, phoneFirst] = await Promise.all([page, phone].map(async device =>
+      (await device.waitForFunction(at => {
+        const run = window.readWheelRun();
+        const entry = run?.lastEntry;
+        if (entry?.at !== at || entry.confirmed) return false;
+        return { at: entry.at, finishedAt: entry.finishedAt, angles: run.angles };
+      }, firstAt)).jsonValue()));
+    assert.deepEqual(phoneFirst, desktopFirst);
     releaseSlowReveal();
-    const reveal = reveals.get(timers[0].wheel.nextAt);
-    assert.ok((await timing(page)).finishedAt > reveal.revealAt);
-    assert.ok((await timing(page)).finishedAt < reveal.revealAt + 1100);
+    const reveal = reveals.get(firstAt);
+    assert.ok(desktopFirst.finishedAt > reveal.revealAt);
+    assert.ok(desktopFirst.finishedAt <= reveal.revealAt + 1000);
     await countdown.waitFor();
     // The first spin has a longer probability window than subsequent spins.
     // Its wedge should keep changing after playback hands off to the countdown.
