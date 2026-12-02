@@ -10,6 +10,8 @@ const assert = require('node:assert/strict');
     const page = await browser.newPage({ serviceWorkers: 'block' });
     const errors = [];
     const matcherCalls = [];
+    const reveals = new Map();
+    let slowRevealFinished = false;
     const clockAttempts = new WeakMap();
     const rssCalls = [];
     const playback = {};
@@ -72,6 +74,19 @@ const assert = require('node:assert/strict');
           if (action === 'validate') return route.fulfill({ json: { baseline: ['a'.repeat(64)] }, headers });
           return route.fulfill({ json: { earliest: body.since + 1 }, headers });
         }
+        if (url.pathname === '/api/wheel/reveal') {
+          const { at, readOnly } = route.request().postDataJSON();
+          const device = route.request().frame().page();
+          if (readOnly) return route.fulfill({ json: { reveal: reveals.get(at) ?? null }, headers });
+          if (device !== page) {
+            await new Promise(resolve => setTimeout(resolve, 2500));
+            slowRevealFinished = true;
+          }
+          const { nextAt, interval, label } = timers[0].wheel;
+          matcherCalls.push({ label });
+          if (!reveals.has(at)) reveals.set(at, { at, earliest: nextAt + interval + 1, revealAt: Date.now() + 600 });
+          return route.fulfill({ json: { reveal: reveals.get(at) }, headers });
+        }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
           matcherCalls.push(body);
@@ -106,7 +121,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(wheelStyles, ['bar', 'ring', 'pie', 'multibar', 'letters', 'color', 'pro', 'none']);
     const letterStyles = await page.locator('#f_lettersSubanimation option').evaluateAll(options => options.map(option => option.value));
     assert.deepEqual(letterStyles, ['bar', 'ring', 'pie', 'multibar', 'color', 'pro', 'none']);
-    await page.locator('#wheelInterval').fill('5');
+    await page.locator('#wheelInterval').fill('8');
     await page.locator('#wheelForecast').fill(JSON.stringify({
       version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 30
     }));
@@ -160,6 +175,10 @@ const assert = require('node:assert/strict');
     });
     assert.equal((await timing(page)).at, timers[0].wheel.nextAt);
     assert.deepEqual(await timing(phone), await timing(page));
+    assert.equal(slowRevealFinished, false);
+    const reveal = reveals.get(timers[0].wheel.nextAt);
+    assert.ok((await timing(page)).finishedAt > reveal.revealAt);
+    assert.ok((await timing(page)).finishedAt < reveal.revealAt + 1100);
     await countdown.waitFor();
     // The first spin has a longer probability window than subsequent spins.
     // Its wedge should keep changing after playback hands off to the countdown.
@@ -213,6 +232,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
 
     await resume.click();
+    await reopenedPhone.bringToFront();
     const phoneResumed = reopenedPhone.getByRole('button', { name: 'Pause Wheel playback', exact: true })
       .waitFor({ timeout: 3000 });
     await Promise.all([
