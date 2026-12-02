@@ -1,3 +1,4 @@
+import { gmailRecoverySender } from './recovery-mail.mjs';
 import { betterAuth } from 'better-auth';
 import { bearer, twoFactor } from 'better-auth/plugins';
 
@@ -6,8 +7,8 @@ export function createAuth(pool, env) {
   if (!env.API_URL || !env.ALLOWED_ORIGINS) throw new Error('API_URL and ALLOWED_ORIGINS required');
   const origins = env.ALLOWED_ORIGINS.split(',').map(s => s.trim());
   const recoveryPage = env.PASSWORD_RESET_URL && URL.parse(env.PASSWORD_RESET_URL);
-  const recoveryEnabled = !!(env.RESEND_API_KEY && env.PASSWORD_RESET_FROM &&
-    recoveryPage?.protocol === 'https:' && origins.includes(recoveryPage.origin));
+  const sendRecovery = recoveryPage?.protocol === 'https:' && origins.includes(recoveryPage.origin)
+    ? gmailRecoverySender(env) : null;
   return betterAuth({
     appName: 'Hyper-Timer',
     database: pool,
@@ -18,19 +19,11 @@ export function createAuth(pool, env) {
     emailAndPassword: {
       enabled: true, minPasswordLength: 8, maxPasswordLength: 1024, autoSignIn: false,
       resetPasswordTokenExpiresIn: 900, revokeSessionsOnPasswordReset: true,
-      sendResetPassword: recoveryEnabled ? async ({ user, token }) => {
+      sendResetPassword: sendRecovery ? async ({ user, token }) => {
         const link = new URL(recoveryPage);
         link.hash = new URLSearchParams({ resetPassword: token }).toString();
-        try {
-          const response = await fetch('https://api.resend.com/emails', {
-            method: 'POST', signal: AbortSignal.timeout(8000),
-            headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ from: env.PASSWORD_RESET_FROM, to: [user.email],
-              subject: 'Reset your Hyper-Timer password',
-              text: `Use this link within 15 minutes to reset your Hyper-Timer password:\n\n${link}\n\nIf you did not request this, ignore this email.` })
-          });
-          if (!response.ok) console.error('Password recovery email delivery failed', response.status);
-        } catch { console.error('Password recovery email delivery was unavailable'); }
+        try { await sendRecovery(user.email, link); }
+        catch { console.error('Password recovery email delivery was unavailable'); }
       } : undefined
     },
     session: { expiresIn: 60 * 60 * 24 * 7, cookieCache: { enabled: false } },
