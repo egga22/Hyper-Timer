@@ -152,20 +152,24 @@ const expose = `window.fullscreenTest = {
     await phone.route('**/*', routeApp);
     await phone.goto('https://hypertimer.test');
     await phone.waitForFunction(() => !!window.fullscreenTest);
-    await phone.evaluate(() => {
-      fullscreenTest.set([{ id: 'mobile', name: 'Mobile timer', mode: 'duration', style: 'bar',
-        start: Date.now() - 59000, duration: 60000, paused: true, leftWhenPaused: 1000,
-        pausedAt: Date.now(), units: 'hms', fullscreenControls: ['pause'], triggers: [] }]);
-    });
     assert.ok(await phone.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches));
-    await phone.locator('[data-act="fullscreen"]').tap();
-    await phone.locator('.fullscreen-fallback').waitFor();
-    await phone.locator('[data-act="pause"]').tap();
-    await phone.waitForFunction(() => fullscreenTest.read()[0].completed);
-    assert.ok(await phone.locator('.fullscreen-fallback').isVisible());
-    assert.equal(await phone.evaluate(() => !!document.fullscreenElement), false);
-    await phone.locator('[data-act="fullscreen"]').tap();
-    await phone.locator('.fullscreen-fallback').waitFor({ state: 'hidden' });
+    for (const fallback of [false, true]) {
+      await phone.evaluate(() => {
+        fullscreenTest.set([{ id: 'mobile', name: 'Mobile timer', mode: 'duration', style: 'bar',
+          start: Date.now() - 59000, duration: 60000, paused: true, leftWhenPaused: 1000,
+          pausedAt: Date.now(), units: 'hms', fullscreenControls: ['pause'], triggers: [] }]);
+      });
+      if (fallback) await phone.evaluate(() => fullscreenTest.fallback(true));
+      const fullscreen = phone.locator('[data-act="fullscreen"]');
+      const activeCard = phone.locator(fallback ? '.card.fullscreen-fallback' : '.card:fullscreen');
+      await fullscreen.tap();
+      await activeCard.waitFor();
+      await phone.locator('[data-act="pause"]').tap();
+      await phone.waitForFunction(() => fullscreenTest.read()[0].completed);
+      assert.ok(await activeCard.isVisible());
+      await fullscreen.tap();
+      await activeCard.waitFor({ state: 'hidden' });
+    }
     console.log('PASS fullscreen controls, Split ordering and shortcut, and mobile fullscreen through completion');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
