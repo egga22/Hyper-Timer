@@ -536,14 +536,16 @@ export function updateWheels(cards, timer, user, paintProgress) {
       button.textContent = state.paused ? '▶' : '⏸';
     }
   }
+  const queued = state.queue.length;
+  const status = run.error || (state.paused
+    ? `Playback paused · ${queued} queued`
+    : queued ? `Playing queue · ${queued} remaining`
+    : state.terminal === 'expired' ? 'Expired' : '');
   for (const view of active) {
-    const status = run.error || (state.paused
-      ? `Playback paused · ${state.queue.length} queued`
-      : state.terminal === 'expired' && !state.queue.length ? 'Expired' : '');
     if (view.status.textContent !== status) view.status.textContent = status;
-    view.speed.hidden = state.queue.length < 2;
-    view.continuation.hidden = state.terminal !== 'expired' || !!state.queue.length;
-    const waiting = !!run.nextAt && !state.queue.length && !run.error && !state.terminal;
+    view.speed.hidden = queued < 2;
+    view.continuation.hidden = state.terminal !== 'expired' || !!queued;
+    const waiting = !!run.nextAt && !queued && !run.error && !state.terminal;
     const style = timer.wheel.countdown || 'bar';
     view.countdown.hidden = !waiting;
     view.progress.hidden = !waiting || style === 'none';
@@ -557,7 +559,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
       }
     }
-    if (run.nextAt && !state.queue.length && !state.terminal) {
+    if (run.nextAt && !queued && !state.terminal) {
       const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
       if (view.shownAt !== run.nextAt && !run.playing) {
         const current = planOutcome(nextOdds, run.config.minimums, run.config.count, false, () => 0);
@@ -578,7 +580,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
       }
     }
   }
-  if (run.playing || state.paused || document.hidden || !active.length || !state.queue.length) return;
+  if (run.playing || state.paused || document.hidden || !active.length || !queued) return;
   const entry = state.queue[0];
   const appearance = entry.config;
   let motion;
