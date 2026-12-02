@@ -450,9 +450,11 @@ const assert = require('node:assert/strict');
     pausedTimer.id = 'paused-letters';
     pausedTimer.name = 'Paused Letters';
     const nextAt = Date.now() - 4000;
+    const anchor = nextAt - 60_000;
     Object.assign(pausedTimer.wheel, {
       label: 'Paused_countdown', interval: 60_000, schedule: '',
-      anchor: nextAt - 60_000, nextAt, cutoff: Date.now() + 120_000,
+      anchor, nextAt, lastAt: anchor, lastEnd: anchor, cutoff: Date.now() + 120_000,
+      count: 1, model: { version: 1, start: new Date(anchor).toISOString(), intervals: [], tailRatePerHour: 60 },
       countdown: 'letters', countdownSettings: {
         letters_n: 1, lettersSubanimation: 'bar',
         lettersSubanimationSettings: { color: '#00ff00' }
