@@ -9,6 +9,7 @@ const expose = `window.fullscreenTest = {
   set(list) { timers = list.map(migrateTimer); render(); },
   edit(id) { openEditor(id); },
   read() { return timers; },
+  enablePair() { currentUser = { id: 'test-owner', role: 'Owner' }; },
   fallback(on) { document.querySelectorAll('.card').forEach(card => {
     card.requestFullscreen = on ? () => Promise.reject(new Error('Test CSS fallback')) : undefined;
   }); }
@@ -60,6 +61,9 @@ const expose = `window.fullscreenTest = {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.evaluate(() => fullscreenTest.set([{ id: 'test', name: 'Controls', mode: 'duration', style: 'bar', duration: 60000, total0: 60000, start: Date.now(), units: 'hms', color: '#6c7bff', triggers: [] }]));
+    const cast = page.getByRole('button', { name: 'Cast', exact: true });
+    const castDialog = page.locator('#castTimerDialog');
+    assert.equal(await cast.isVisible(), false);
     for (const fallback of [false, true]) {
       await page.evaluate(on => fullscreenTest.fallback(on), fallback);
       await page.locator('[data-act="fullscreen"]').click();
@@ -67,6 +71,14 @@ const expose = `window.fullscreenTest = {
       assert.ok(await page.locator('[data-act="pause"]').isVisible());
       assert.ok(await page.locator('[data-act="duplicate"]').isVisible());
       assert.equal(await page.locator('[data-act="delete"]').isVisible(), false);
+      await cast.click();
+      await castDialog.waitFor();
+      assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
+      assert.ok(await page.locator('.fullscreen-fallback').isVisible());
+      if (fallback) await page.keyboard.press('Escape');
+      else await castDialog.getByRole('button', { name: 'Done' }).click();
+      await castDialog.waitFor({ state: 'hidden' });
+      assert.ok(await page.locator('.fullscreen-fallback').isVisible());
       await page.locator('[data-act="fullscreen"]').click();
       await page.waitForFunction(() => !document.fullscreenElement && !document.webkitFullscreenElement && !document.querySelector('.fullscreen-fallback'));
     }
@@ -96,7 +108,22 @@ const expose = `window.fullscreenTest = {
     await page.locator('.fullscreen-fallback').waitFor();
     assert.equal(await page.locator('[data-act="pause"]').isVisible(), false);
     assert.ok(await page.locator('[data-act="fullscreen"]').isVisible());
+    assert.ok(await cast.isVisible());
+    await page.locator('[data-act="fullscreen"]').click();
+    await page.evaluate(() => {
+      fullscreenTest.set([...fullscreenTest.read(), { ...fullscreenTest.read()[0], id: 'other', name: 'Other timer' }]);
+      fullscreenTest.enablePair();
+    });
+    await page.locator('#pairOpen').dispatchEvent('click');
+    await page.locator('#pairStart').click();
+    await page.locator('#pairCast').click();
+    await castDialog.getByRole('button', { name: 'Done' }).click();
+    assert.ok(await page.locator('#pairScreen').isVisible());
+    assert.equal(await page.locator('#pairCards .card').count(), 2);
+    assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
+    await page.locator('#pairExit').click();
+    await page.locator('#pairScreen').waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
-    console.log('PASS settings persistence, native/fallback visibility, and saved per-timer override');
+    console.log('PASS fullscreen controls and Cast handoff for single and paired timers');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

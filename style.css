@@ -29,7 +29,10 @@ body.has-fullscreen-fallback{overflow:hidden;}
 }
 .card.fullscreen-fallback{position:fixed; inset:0; z-index:200;}
 :is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback) .actions{top:12px; right:12px; z-index:3;}
-:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback) .actions .action-btn:not([data-act="fullscreen"]):not(.fullscreen-visible){display:none;}
+:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback) .actions .action-btn:not([data-act="fullscreen"], .cast-timer-btn):not(.fullscreen-visible){display:none;}
+.card .actions .cast-timer-btn{display:none;}
+:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback) .actions .cast-timer-btn{display:grid; width:auto; padding-inline:.55rem; font-size:.8rem;}
+#castTimerDialog li + li{margin-top:.4rem;}
 :is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback) .title{
   position:absolute; top:8px; left:12px; right:54px; margin:0; z-index:2;
   font-size:clamp(1rem,2.5vw,1.6rem); pointer-events:none;

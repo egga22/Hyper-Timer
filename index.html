@@ -7,7 +7,7 @@
 <meta name="description" content="Create, customize, save, and sync visual countdown timers with flexible animations, templates, and reminders.">
 <meta name="theme-color" content="#0b0c10">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=12">
 <meta name="monetag" content="4e9d8a6d19bcad979780de872b343dd3">
 </head>
 <body>
@@ -663,9 +663,21 @@
 
 <dialog id="pairScreen" aria-labelledby="pairScreenTitle">
   <div id="pairStage">
-    <div class="pair-header"><h2 id="pairScreenTitle">Compare timers</h2><button id="pairExit" class="btn" type="button">Exit full screen</button></div>
+    <div class="pair-header"><h2 id="pairScreenTitle">Compare timers</h2><div class="controls"><button id="pairCast" class="btn" type="button" aria-haspopup="dialog">Cast</button><button id="pairExit" class="btn" type="button">Exit full screen</button></div></div>
     <div id="pairCards"></div>
   </div>
+</dialog>
+<dialog class="fullscreen-controls-dialog" id="castTimerDialog" aria-labelledby="castTimerHeading">
+  <div class="dialog-header"><h2 id="castTimerHeading">Cast timer</h2></div>
+  <div class="dialog-body">
+    <p>On a computer, open this timer in Chrome and connect to the same Wi-Fi as your TV or Cast device.</p>
+    <ol>
+      <li>Close these instructions to show the timer.</li>
+      <li>In Chrome, open <strong>⋮ → Cast, save, and share → Cast…</strong>.</li>
+      <li>Under <strong>Sources</strong>, choose <strong>Cast tab</strong>, then pick your device.</li>
+    </ol>
+  </div>
+  <form method="dialog" class="fullscreen-popup-footer"><button class="btn primary" autofocus>Done</button></form>
 </dialog>
 <dialog class="fullscreen-controls-dialog" id="applyTemplateDialog" aria-labelledby="applyTemplateDialogHeading">
   <div class="dialog-header"><h2 id="applyTemplateDialogHeading">Apply template</h2><button class="btn" type="button" data-close-dialog="applyTemplateDialog" aria-label="Close">✕</button></div>
@@ -683,6 +695,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js" defer></script>
-<script src="script.js?v=11" defer></script>
+<script src="script.js?v=12" defer></script>
 </body>
 </html>
