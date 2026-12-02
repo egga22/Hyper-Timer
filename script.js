@@ -1209,7 +1209,6 @@
   const formatPresetName = $("#formatPresetName");
   const DEFAULT_FORMAT_PRESETS = [...f.units.options].filter(option => option.value !== "custom")
     .map(option => ({ id: option.value, name: option.textContent, units: option.value }));
-  const percentageDigits = value => clamp(Math.trunc(Number(value) || 0), 0, 6);
 
   function formatPresetList() {
     return userPreferences.formatPresets ?? DEFAULT_FORMAT_PRESETS;
@@ -4988,6 +4987,10 @@
     big.appendChild(span); return big;
   }
   
+  function percentageDigits(value) {
+    return Math.min(6, Math.max(0, Math.trunc(Number(value) || 0)));
+  }
+
   function updatePercentHover(span, timer, enabled) {
     if (!enabled) {
       delete span.dataset.nextPercent;
