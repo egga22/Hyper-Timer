@@ -423,7 +423,7 @@ export function setupEditor() {
       makeStack(preview, { rareFraction: minimums[color], wheels: [{ rareColor: color, commonColor: 'base' }] }, { ...colors, base: '#484b56' });
     }
   }
-  $('wheelEditor').addEventListener('input', previewWedges);
+  $('wheelVisuals').addEventListener('input', previewWedges);
   function loadAppearance(settings, minimums = settings?.minimums) {
     field('Duration').value = (settings?.animation?.duration ?? 1000) / 1000;
     field('DurationMode').value = settings?.animation?.mode || 'per-wheel';
