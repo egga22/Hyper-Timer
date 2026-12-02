@@ -8,8 +8,8 @@ export function planMotion(outcome, options, startingAngles = [], random = Math.
   const total = spinDuration(count, options.duration, options.mode);
   const { minDegrees, maxDegrees } = options;
   if (![minDegrees, maxDegrees].every(Number.isFinite) ||
-      minDegrees < CIRCLE || maxDegrees - minDegrees < CIRCLE) {
-    throw new Error('The minimum rotation must be at least 360°, and the maximum must be at least 360° higher.');
+      minDegrees < 1 || maxDegrees < CIRCLE || maxDegrees < minDegrees) {
+    throw new Error('Minimum rotation must be at least 1°. Maximum rotation must be at least 360° and at least the minimum.');
   }
   const rareDegrees = outcome.rareFraction * CIRCLE;
   const boundary = index => Math.floor(index * (total / count));
@@ -30,6 +30,13 @@ export function planMotion(outcome, options, startingAngles = [], random = Math.
       const delta = modCircle(target - from);
       const firstTurn = Math.ceil((minDegrees - delta) / CIRCLE);
       const lastTurn = Math.floor((maxDegrees - delta) / CIRCLE);
+      if (firstTurn > lastTurn) {
+        // A narrow range may not reach this landing from the old orientation.
+        // Set the idle angle before spinning so both bounds still hold.
+        const travel = minDegrees + (maxDegrees - minDegrees) * random();
+        const adjustedFrom = modCircle(target - travel);
+        return { ...wheel, from: adjustedFrom, to: adjustedFrom + travel, startAt, endAt };
+      }
       const turn = firstTurn + Math.min(lastTurn - firstTurn, Math.floor(random() * (lastTurn - firstTurn + 1)));
       return { ...wheel, from, to: from + turn * CIRCLE + delta, startAt, endAt };
     })
