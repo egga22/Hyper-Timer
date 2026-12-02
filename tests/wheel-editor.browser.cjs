@@ -117,7 +117,10 @@ const assert = require('node:assert/strict');
     await page.reload();
     await resume.waitFor();
     assert.deepEqual(await angles(), landed);
+    const wheelStatus = page.locator('.card[data-display-style=wheel] [role="status"]');
+    await wheelStatus.getByText('Playback paused · 2 queued', { exact: true }).waitFor();
     await resume.click();
+    await wheelStatus.getByText('Playing queue · 2 remaining', { exact: true }).waitFor();
     await page.waitForFunction(landed => [...document.querySelectorAll('.card[data-display-style=wheel] .wheel-dial')]
       .some((node, i) => node.transform.baseVal.getItem(0).angle !== landed[i]), landed);
     await pause.click();
@@ -128,8 +131,10 @@ const assert = require('node:assert/strict');
     assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
 
     await resume.click();
-    await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === false);
+    await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.readWheelRun().lastEntry.confirmed), false);
     await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
+    await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
     assert.equal(timers[0].wheel.count, 2);
