@@ -243,7 +243,7 @@ button.pill{background:transparent; cursor:pointer}
 
 .fullscreen-category-section{display:grid;gap:10px;border-top:1px solid #343547;padding-top:14px}.fullscreen-category-section h3{margin:0}.fullscreen-category-section .layout-preview{min-height:84px}
 .editing-template :is(.template-schedule-field,#durationFields,#datetimeFields,#smartFields,#startOverrideRow,#startPctRow,#loopingSection){display:none!important}
-.editing-template :is(#wheelTriggerSettings,#wheelTemporarySetting){display:none!important}
+.editing-template :is(#wheelGmailSettings,#wheelTemporarySetting,#wheelTestFeed){display:none!important}
 #templateEditorStatus{padding:9px 12px;background:#1e2341;border:1px solid #393f6c;border-radius:10px}
 
 #templateLibrary{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0;background:#0b0c10}

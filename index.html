@@ -183,14 +183,28 @@
       <div id="wheelEditor" hidden>
         <details id="wheelTriggerSettings" open>
           <summary>Wheel end trigger</summary>
-          <p id="wheelTemplateLabelNote" hidden>Choose a Gmail label for this timer.</p>
-          <p id="wheelGmailStatus" role="status"></p>
-          <button type="button" class="btn" id="wheelConnect">Connect Gmail</button>
-          <button type="button" class="btn" id="wheelRefreshLabels">Refresh labels</button>
-          <button type="button" class="btn" id="wheelDisconnect">Disconnect Gmail</button>
-          <div class="field"><label for="wheelLabel">Gmail label</label><select id="wheelLabel"></select></div>
-          <button type="button" class="btn" id="wheelTestLabel">Test rule</button>
-          <ul id="wheelMatches"></ul>
+          <div class="field">
+            <label for="wheelTriggerType">Trigger source</label>
+            <select id="wheelTriggerType"><option value="gmail">Gmail label</option><option value="rss">RSS or Atom feed</option></select>
+          </div>
+          <div id="wheelGmailSettings">
+            <p id="wheelTemplateLabelNote" hidden>Choose a Gmail label for this timer.</p>
+            <p id="wheelGmailStatus" role="status"></p>
+            <button type="button" class="btn" id="wheelConnect">Connect Gmail</button>
+            <button type="button" class="btn" id="wheelRefreshLabels">Refresh labels</button>
+            <button type="button" class="btn" id="wheelDisconnect">Disconnect Gmail</button>
+            <div class="field"><label for="wheelLabel">Gmail label</label><select id="wheelLabel"></select></div>
+            <button type="button" class="btn" id="wheelTestLabel">Test rule</button>
+            <ul id="wheelMatches"></ul>
+          </div>
+          <div id="wheelRssSettings" hidden>
+            <div class="field"><label for="wheelRssUrl">Feed URL</label><input type="url" id="wheelRssUrl" placeholder="https://example.com/feed.xml" maxlength="2048"></div>
+            <div class="field"><label for="wheelRssTitle">Title contains (optional)</label><input id="wheelRssTitle" type="text" maxlength="200"></div>
+            <p class="note">Wheel checks the feed at scheduled spins. Entries already in the feed when monitoring starts are ignored.</p>
+            <button type="button" class="btn" id="wheelTestFeed">Test feed</button>
+            <p id="wheelRssStatus" role="status"></p>
+            <ul id="wheelRssMatches"></ul>
+          </div>
         </details>
         <details open>
           <summary>Forecast and cutoff</summary>
@@ -669,6 +683,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js" defer></script>
-<script src="script.js" defer></script>
+<script src="script.js?v=11" defer></script>
 </body>
 </html>

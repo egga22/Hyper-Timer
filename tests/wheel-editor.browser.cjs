@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
     const page = await browser.newPage({ serviceWorkers: 'block' });
     const errors = [];
     const matcherCalls = [];
+    const rssCalls = [];
     let role = 'Owner';
     let timers = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -44,6 +45,14 @@ const assert = require('node:assert/strict');
           return route.fulfill({ json: { labels: [{ id: 'Label_1', name: 'Shipment' }] }, headers });
         }
         if (url.pathname === '/api/wheel/validate') return route.fulfill({ json: { ok: true }, headers });
+        if (url.pathname.startsWith('/api/wheel/rss/')) {
+          const body = route.request().postDataJSON();
+          const action = url.pathname.split('/').at(-1);
+          rssCalls.push({ action, ...body });
+          if (action === 'test') return route.fulfill({ json: { matches: [{ title: 'Release notes' }] }, headers });
+          if (action === 'validate') return route.fulfill({ json: { baseline: ['a'.repeat(64)] }, headers });
+          return route.fulfill({ json: { earliest: body.since + 1 }, headers });
+        }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
           matcherCalls.push(body);
@@ -184,7 +193,7 @@ const assert = require('node:assert/strict');
     await page.locator('#tplBtn').click();
     const wheelTemplate = page.locator('#templateLibrary .template-item').filter({ hasText: 'wheel' });
     await wheelTemplate.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.locator('#wheelTriggerSettings').waitFor({ state: 'hidden' });
+    await page.locator('#wheelGmailSettings').waitFor({ state: 'hidden' });
     await page.locator('#wheelCountdown').evaluate(picker => { picker.closest('details').open = true; });
     assert.equal(await page.locator('#wheelInterval').inputValue(), '3600');
     assert.equal(await page.locator('#wheelCountdown').inputValue(), 'letters');
@@ -237,6 +246,31 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#lettersSubanimationOptions-mb_ticks').inputValue(), '12');
     await page.keyboard.press('Escape');
 
+    await page.locator('#addBtn').click();
+    await page.locator('#f_name').fill('RSS countdown');
+    await page.locator('#f_style').selectOption('wheel');
+    await page.locator('#wheelTriggerType').selectOption('rss');
+    await page.locator('#wheelGmailSettings').waitFor({ state: 'hidden' });
+    await page.locator('#wheelRssUrl').fill('https://example.com/feed.xml');
+    await page.locator('#wheelRssTitle').fill('Release');
+    await page.locator('#wheelTestFeed').click();
+    await page.locator('#wheelRssMatches').getByText('Release notes').waitFor();
+    await page.locator('#wheelInterval').fill('3');
+    await page.locator('#wheelForecast').fill(JSON.stringify({
+      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 600
+    }));
+    await page.locator('#saveBtn').click();
+    await page.locator('#saveBtn').waitFor({ state: 'hidden' });
+    const rssTimer = timers.find(timer => timer.name === 'RSS countdown');
+    assert.deepEqual(rssTimer.wheel.rss, { url: 'https://example.com/feed.xml', title: 'Release', baseline: ['a'.repeat(64)] });
+    await page.waitForFunction(id => Object.keys(localStorage).some(key =>
+      key.endsWith(id) && JSON.parse(localStorage.getItem(key))?.lastEntry?.confirmed === true), rssTimer.id);
+    assert.deepEqual(rssCalls.map(call => call.action), ['test', 'validate', 'matches']);
+    await page.locator('.card[data-display-style="wheel"]').filter({ hasText: 'RSS countdown' }).getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.locator('#wheelRssUrl').waitFor();
+    assert.equal(await page.locator('#wheelRssTitle').inputValue(), 'Release');
+    await page.keyboard.press('Escape');
+
     role = 'Standard';
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Standard'));
@@ -247,6 +281,6 @@ const assert = require('node:assert/strict');
     await page.locator('#addBtn').click();
     assert.equal(await page.locator('#f_style option[value="wheel"]').isDisabled(), true);
     assert.deepEqual(errors, []);
-    console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates and role gating with mocked Gmail.');
+    console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

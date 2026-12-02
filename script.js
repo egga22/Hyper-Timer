@@ -583,12 +583,13 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
+  const loadWheelClient = () => import("./wheel/client.mjs?v=11");
   function canUseWheel() {
     return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
   }
 
   async function prepareWheelEditor(timer) {
-    wheelLoading ??= import("./wheel/client.mjs").then(client => {
+    wheelLoading ??= loadWheelClient().then(client => {
       wheelClient = client;
       wheelEditor = client.setupEditor();
     }).catch(error => {
@@ -2986,7 +2987,7 @@
       triggers:t.triggers, doneSoundDataUrl:t.doneSoundDataUrl, doneTts:t.doneTts, name: pickTemplateName(t) };
     if (t.style === "wheel") {
       const account = currentUser.id;
-      const client = wheelClient ?? await import("./wheel/client.mjs");
+      const client = wheelClient ?? await loadWheelClient();
       if (currentUser?.id !== account || !canUseWheel()) return;
       tpl.wheel = client.templateFromTimer(t, account);
     }
@@ -4277,7 +4278,7 @@
       if (!canUseWheel()) actions.querySelector('[data-act="tplsave"]')?.remove();
       if (canUseWheel()) {
         if (wheelClient) wheelClient.attachWheel(card, () => openEditor(t.id));
-        else import("./wheel/client.mjs").then(client => {
+        else loadWheelClient().then(client => {
           wheelClient = client;
           if (card.isConnected) client.attachWheel(card, () => openEditor(t.id));
         }).catch(() => { subt.textContent = "Wheel could not be loaded."; });
@@ -4359,7 +4360,7 @@
           if (!canUseWheel()) return;
           const account = currentUser.id;
           try {
-            wheelClient ??= await import("./wheel/client.mjs");
+            wheelClient ??= await loadWheelClient();
             if (currentUser?.id !== account) return;
             wheelClient.toggleWheelPlayback(t, account);
           } catch (error) { alert(error.message); }

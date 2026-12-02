@@ -1,5 +1,5 @@
-const CACHE_NAME = "hypertimer-shell-v10";
-const APP_SHELL = ["./", "./index.html", "./style.css", "./script.js", "./cloud-config.js", "./cloud.js", "./wheel/client.mjs", "./wheel/model.mjs", "./wheel/schedule.mjs", "./wheel/animation.mjs"];
+const CACHE_NAME = "hypertimer-shell-v11";
+const APP_SHELL = ["./", "./index.html", "./style.css", "./script.js?v=11", "./cloud-config.js", "./cloud.js", "./wheel/client.mjs?v=11", "./wheel/model.mjs", "./wheel/schedule.mjs", "./wheel/animation.mjs"];
 
 self.addEventListener("install", event => {
   event.waitUntil(
@@ -33,6 +33,10 @@ self.addEventListener("fetch", event => {
         caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
         return response;
       })
-      .catch(() => caches.match(request).then(cached => cached || caches.match("./index.html")))
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        return request.mode === "navigate" ? (await caches.match("./index.html") || Response.error()) : Response.error();
+      })
   );
 });
