@@ -312,7 +312,6 @@
   const settingsSyncBtn = $("#settingsSyncBtn");
   const settingsUserEmail = $("#settingsUserEmail");
   const settingsRoleDisplay = $("#settingsRoleDisplay");
-  const proAccessNotice = $("#proAccessNotice");
   const authDialog = $("#authDialog");
   const settingsDefaultsSection = $("#settingsDefaultsSection");
   const settingsDefaultStyle = $("#settingsDefaultStyle");
@@ -395,108 +394,7 @@
   };
   const customFormatRow = $("#customFormatRow");
 
-  let proModeOptionTemplate = null;
-  let proModeOptionIndex = -1;
-  if (f.style) {
-    const existingProOption = f.style.querySelector('option[value="pro"]');
-    if (existingProOption) {
-      proModeOptionTemplate = existingProOption.cloneNode(true);
-      proModeOptionIndex = Array.from(f.style.options).indexOf(existingProOption);
-    }
-  }
-
-  function ensureProModeOptionPresent() {
-    if (!f.style || !proModeOptionTemplate) return null;
-    let option = f.style.querySelector('option[value="pro"]');
-    if (option) return option;
-    const newOption = proModeOptionTemplate.cloneNode(true);
-    const options = Array.from(f.style.options);
-    const insertionIndex = Math.min(
-      proModeOptionIndex < 0 ? options.length : proModeOptionIndex,
-      options.length
-    );
-    if (insertionIndex >= options.length) {
-      f.style.appendChild(newOption);
-    } else {
-      f.style.insertBefore(newOption, options[insertionIndex]);
-    }
-    return newOption;
-  }
-
-  let lastStyleSelection = f.style ? f.style.value : "bar";
-  if (f.style) {
-    f.style.addEventListener("focus", () => {
-      lastStyleSelection = f.style.value;
-    });
-    f.style.addEventListener("change", () => {
-      if (f.style.value === "pro" && !userCanUseProMode()) {
-        enforceProModeEligibility(true);
-        return;
-      }
-      lastStyleSelection = f.style.value;
-      toggleProAccessNotice(false);
-      updateStyleUI();
-    });
-  }
-  toggleProAccessNotice(false);
-
-  let shortTermOptionTemplate = null;
-  let shortTermOptionIndex = -1;
-  if (f.loopUnit) {
-    const existingShortTermOption = f.loopUnit.querySelector('option[value="shortterm"]');
-    if (existingShortTermOption) {
-      shortTermOptionTemplate = existingShortTermOption.cloneNode(true);
-      shortTermOptionIndex = Array.from(f.loopUnit.options).indexOf(existingShortTermOption);
-    }
-  }
-
-  function ensureShortTermOptionPresent() {
-    if (!f.loopUnit || !shortTermOptionTemplate) return null;
-    let option = f.loopUnit.querySelector('option[value="shortterm"]');
-    if (option) return option;
-    const newOption = shortTermOptionTemplate.cloneNode(true);
-    const options = Array.from(f.loopUnit.options);
-    const insertionIndex = Math.min(
-      shortTermOptionIndex < 0 ? options.length : shortTermOptionIndex,
-      options.length
-    );
-    if (insertionIndex >= options.length) {
-      f.loopUnit.appendChild(newOption);
-    } else {
-      f.loopUnit.insertBefore(newOption, options[insertionIndex]);
-    }
-    return newOption;
-  }
-
-  function enforceShortTermScheduleAvailability() {
-    if (!f.loopUnit) return;
-    const allowed = userCanAccessShortTermSchedule();
-    if (allowed) {
-      const option = ensureShortTermOptionPresent();
-      if (option) {
-        option.disabled = false;
-        option.hidden = false;
-        option.removeAttribute("aria-hidden");
-      }
-      return;
-    }
-    const option = f.loopUnit.querySelector('option[value="shortterm"]');
-    const wasSelected = f.loopUnit.value === "shortterm";
-    if (option) {
-      option.remove();
-    }
-    if (wasSelected) {
-      if (f.loopUnit.options.length) {
-        f.loopUnit.selectedIndex = 0;
-      }
-    }
-    if (f.loopShortTermSummary) {
-      f.loopShortTermSummary.classList.add("invisible");
-    }
-    shortTermEventsDraft = [];
-    shortTermDialogEvents = [];
-    updateLoopingUnitFields();
-  }
+  f.style?.addEventListener("change", updateStyleUI);
 
   let timers = [];
   let templates = [];
@@ -522,10 +420,10 @@
     "special access": "Special Access",
     standard: ROLE_STANDARD
   };
-  const PRO_MODE_ROLES = new Set(["beta tester", "special access", "owner"]);
+  const FULLSCREEN_PAIR_ROLES = new Set(["beta tester", "special access", "owner"]);
   const ADVANCED_SETTINGS_ROLES = new Set(["standard", "special access", "beta tester", "owner"]);
   const LOOP_FEATURE_ROLES = new Set(["standard", "special access", "beta tester", "owner"]);
-  const SHORT_TERM_SCHEDULE_ROLES = new Set(["beta tester", "owner"]);
+  const WHEEL_ROLES = new Set(["beta tester", "owner"]);
   const LOOP_INTERVAL_UNITS = new Set(["day", "week", "month", "year", "shortterm"]);
   const SHORT_TERM_TYPES = new Set(["weekly", "single"]);
   const MONTHLY_MODES = new Set(["day", "weekday"]);
@@ -610,13 +508,13 @@
     await wheelLoading;
     if (editor.open && f.style.value === "wheel" && canUseWheel()) {
       wheelEditor.open(timer, currentUser.id, editId ? null : editorSourceTemplate?.wheel, editingTemplate,
-        SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase()));
+        WHEEL_ROLES.has(getCurrentRole().toLowerCase()));
     }
   }
 
-  function userCanUseProMode() {
-    const role = getCurrentRole().toLowerCase();
-    return PRO_MODE_ROLES.has(role);
+
+  function canPairFullscreenTimers() {
+    return FULLSCREEN_PAIR_ROLES.has(getCurrentRole().toLowerCase());
   }
 
   function userCanAccessLoopsFeature() {
@@ -624,18 +522,8 @@
     return LOOP_FEATURE_ROLES.has(role);
   }
 
-  function userCanAccessShortTermSchedule() {
-    const role = getCurrentRole().toLowerCase();
-    return SHORT_TERM_SCHEDULE_ROLES.has(role);
-  }
-
   function isLoopsFeatureEnabled() {
     return userCanAccessLoopsFeature() && !!userPreferences.loopsEnabled;
-  }
-
-  function toggleProAccessNotice(show) {
-    if (!proAccessNotice) return;
-    proAccessNotice.classList.toggle("invisible", !show);
   }
 
   function userCanAccessDefaultSettings() {
@@ -1068,10 +956,7 @@
     const intervalRaw = Number(base.interval);
     const interval = Math.max(1, Number.isFinite(intervalRaw) ? Math.floor(intervalRaw) : 1);
     const unitRaw = typeof base.unit === "string" ? base.unit.trim().toLowerCase() : "";
-    const normalizedUnit = LOOP_INTERVAL_UNITS.has(unitRaw) ? unitRaw : "day";
-    const shortTermRequested = normalizedUnit === "shortterm";
-    const allowShortTerm = userCanAccessShortTermSchedule();
-    const unit = shortTermRequested && !allowShortTerm ? "day" : normalizedUnit;
+    const unit = LOOP_INTERVAL_UNITS.has(unitRaw) ? unitRaw : "day";
     const weeklyCandidates = [];
     if (Array.isArray(base.weeklyDays)) {
       weeklyCandidates.push(...base.weeklyDays);
@@ -1128,12 +1013,10 @@
     if (!Number.isFinite(weekdayRaw)) weekdayRaw = refWeekday;
     const monthlyWeekday = clamp(Math.round(weekdayRaw), 0, 6);
     const alignStartToEnd = mode === "datetime" && unit !== "shortterm" && sanitizeBoolean(base.alignStartToEnd);
-    const events = unit === "shortterm" && allowShortTerm
+    const events = unit === "shortterm"
       ? sanitizeShortTermEvents(base.events ?? base.schedule ?? base.shortTermEvents ?? [], referenceMs)
       : [];
-    const finalEnabled = unit === "shortterm"
-      ? (enabled && events.length > 0)
-      : (shortTermRequested && !allowShortTerm ? false : enabled);
+    const finalEnabled = enabled && (unit !== "shortterm" || events.length > 0);
     return {
       ...DEFAULT_LOOP_CONFIG,
       enabled: finalEnabled,
@@ -1321,11 +1204,7 @@
       const inputs = $$('input[type="checkbox"]', f.loopWeeklyDays);
       weeklyDays = inputs.filter(input => input.checked).map(input => Number(input.value));
     }
-    let unitValue = f.loopUnit ? f.loopUnit.value : existing.unit;
-    if (unitValue === "shortterm" && !userCanAccessShortTermSchedule()) {
-      unitValue = existing.unit === "shortterm" ? "day" : existing.unit;
-      if (unitValue === "shortterm") unitValue = "day";
-    }
+    const unitValue = f.loopUnit ? f.loopUnit.value : existing.unit;
     const events = unitValue === "shortterm" ? cloneShortTermEvents(shortTermEventsDraft) : [];
     const reference = mode === "datetime"
       ? (f.when && f.when.value ? parseLocalDateTime(f.when.value) : referenceMs)
@@ -1502,13 +1381,10 @@
   function applyPreferenceSelections() {
     if (!settingsDefaultStyle || !settingsDefaultUnits) return;
     isUpdatingPreferenceUI = true;
-    const sanitizedStyle = sanitizeStylePreference(userPreferences.defaultStyle);
+    const styleValue = sanitizeStylePreference(userPreferences.defaultStyle);
     const sanitizedUnits = sanitizeUnitsPreference(userPreferences.defaultUnits);
     const sanitizedMode = sanitizeAutoDisplayMode(userPreferences.autoDisplayMode);
     const sanitizedFormat = sanitizeCustomFormat(userPreferences.defaultCustomFormat);
-    const styleValue = sanitizedStyle === "pro" && !userCanUseProMode()
-      ? DEFAULT_PREFERENCES.defaultStyle
-      : sanitizedStyle;
     if (settingsDefaultStyle.querySelector(`option[value="${styleValue}"]`)) {
       settingsDefaultStyle.value = styleValue;
     } else if (settingsDefaultStyle.options.length) {
@@ -1622,7 +1498,6 @@
     if (!f.loopDatetimeFields) return;
     const datetimeVisible = !f.loopDatetimeFields.classList.contains("invisible");
     const unit = f.loopUnit ? f.loopUnit.value : "day";
-    const allowShortTerm = userCanAccessShortTermSchedule();
     const showWeekly = datetimeVisible && unit === "week";
     if (f.loopWeeklyControls) {
       f.loopWeeklyControls.classList.toggle("invisible", !showWeekly);
@@ -1642,7 +1517,7 @@
       intervalField.classList.toggle('invisible', unit === "shortterm");
     }
     if (f.loopShortTermSummary) {
-      const shouldShow = allowShortTerm && datetimeVisible && unit === "shortterm";
+      const shouldShow = datetimeVisible && unit === "shortterm";
       f.loopShortTermSummary.classList.toggle("invisible", !shouldShow);
     }
     updateWeeklyStartControls();
@@ -1650,7 +1525,6 @@
   }
 
   function ensureShortTermTarget() {
-    if (!userCanAccessShortTermSchedule()) return;
     if (!f.when || !f.loopUnit || f.loopUnit.value !== "shortterm") return;
     if (!f.loopEnabled || !f.loopEnabled.checked) return;
     if (!f.mode || f.mode.value !== "datetime") return;
@@ -1668,10 +1542,6 @@
 
   function updateShortTermSummary() {
     if (!f.loopShortTermSummary || !f.loopShortTermSummaryText) return;
-    if (!userCanAccessShortTermSchedule()) {
-      f.loopShortTermSummary.classList.add("invisible");
-      return;
-    }
     if (!f.loopUnit || f.loopUnit.value !== "shortterm") return;
     const loopsAvailable = isLoopsFeatureEnabled();
     const mode = f.mode ? f.mode.value : "duration";
@@ -2067,7 +1937,6 @@
   }
 
   function openShortTermDialog({ autoCreate = false } = {}) {
-    if (!userCanAccessShortTermSchedule()) return;
     if (!shortTermDialog) return;
     shortTermDialogEvents = cloneShortTermEvents(shortTermEventsDraft);
     if (autoCreate && shortTermDialogEvents.length === 0) {
@@ -2083,10 +1952,6 @@
   }
 
   function handleShortTermSave() {
-    if (!userCanAccessShortTermSchedule()) {
-      closeShortTermDialog();
-      return;
-    }
     const sanitized = sanitizeShortTermEvents(shortTermDialogEvents);
     shortTermEventsDraft = cloneShortTermEvents(sanitized);
     closeShortTermDialog();
@@ -2128,7 +1993,6 @@
 
   function updateLoopingSectionVisibility() {
     if (!f.loopDetails) return;
-    enforceShortTermScheduleAvailability();
     const loopsAvailable = isLoopsFeatureEnabled();
     const mode = f.mode ? f.mode.value : "duration";
     const supported = mode === "duration" || mode === "datetime";
@@ -2199,25 +2063,21 @@
       autoDisplayMode: settingsAutoUnitsMode ? settingsAutoUnitsMode.value : undefined,
       defaultCustomFormat: settingsCustomFormat ? settingsCustomFormat.value : undefined
     });
-    const adjusted = { ...pending };
-    if (adjusted.defaultStyle === "pro" && !userCanUseProMode()) {
-      adjusted.defaultStyle = DEFAULT_PREFERENCES.defaultStyle;
-    }
 
     const current = sanitizePreferences(userPreferences);
-    const unchanged = adjusted.saveAnimationBehavior === current.saveAnimationBehavior &&
-      adjusted.wheelOddsDefault === current.wheelOddsDefault &&
-      adjusted.wheelOddsOverrides === current.wheelOddsOverrides &&
-      adjusted.defaultStyle === current.defaultStyle &&
-      adjusted.defaultUnits === current.defaultUnits &&
-      adjusted.autoDisplayMode === current.autoDisplayMode &&
-      adjusted.defaultCustomFormat === current.defaultCustomFormat;
+    const unchanged = pending.saveAnimationBehavior === current.saveAnimationBehavior &&
+      pending.wheelOddsDefault === current.wheelOddsDefault &&
+      pending.wheelOddsOverrides === current.wheelOddsOverrides &&
+      pending.defaultStyle === current.defaultStyle &&
+      pending.defaultUnits === current.defaultUnits &&
+      pending.autoDisplayMode === current.autoDisplayMode &&
+      pending.defaultCustomFormat === current.defaultCustomFormat;
     if (unchanged) {
       setPreferencesStatus("Defaults unchanged.", "neutral", { persist: true });
       return;
     }
 
-    applyPreferencesToState(adjusted, { save: true });
+    applyPreferencesToState(pending, { save: true });
     if (settingsDefaultsSaveBtn) settingsDefaultsSaveBtn.disabled = true;
     setPreferencesStatus("Saving defaults...", "warning");
 
@@ -2241,11 +2101,7 @@
   }
 
   function getDefaultTimerStyle() {
-    const sanitized = sanitizeStylePreference(userPreferences.defaultStyle);
-    if (sanitized === "pro" && !userCanUseProMode()) {
-      return DEFAULT_PREFERENCES.defaultStyle;
-    }
-    return sanitized;
+    return sanitizeStylePreference(userPreferences.defaultStyle);
   }
 
   function getDefaultTimerUnits() {
@@ -2270,42 +2126,6 @@
     }
     const trimmed = typeof inputValue === "string" ? inputValue.trim() : "";
     return trimmed || DEFAULT_PREFERENCES.defaultCustomFormat;
-  }
-
-  function enforceProModeEligibility(showNotice = false) {
-    if (!f.style) return;
-    const allowed = userCanUseProMode();
-    if (allowed) {
-      const proOption = ensureProModeOptionPresent();
-      if (proOption) {
-        proOption.disabled = false;
-        proOption.hidden = false;
-        proOption.removeAttribute("aria-hidden");
-      }
-      toggleProAccessNotice(false);
-      return;
-    }
-
-    const proOption = f.style.querySelector('option[value="pro"]');
-    const wasSelected = f.style.value === "pro";
-    if (proOption) {
-      proOption.remove();
-    }
-    if (wasSelected) {
-      const fallback = lastStyleSelection === "pro" ? "bar" : (lastStyleSelection || "bar");
-      f.style.value = fallback;
-      lastStyleSelection = f.style.value;
-      updateStyleUI();
-    }
-    if (showNotice) {
-      toggleProAccessNotice(true);
-    } else {
-      toggleProAccessNotice(false);
-    }
-  }
-
-  if (f.style) {
-    enforceProModeEligibility(false);
   }
 
   async function updateAndSaveTimers(newTimersArray = null, { automatic = false } = {}) {
@@ -2751,7 +2571,7 @@
   }
 
   function shortTermCustomStartSelected() {
-    return isLoopsFeatureEnabled() && userCanAccessShortTermSchedule()
+    return isLoopsFeatureEnabled()
       && f.mode.value === "datetime" && f.loopEnabled.checked
       && f.loopUnit.value === "shortterm" && f.loopStartBehavior.value === "custom";
   }
@@ -2768,8 +2588,6 @@
   }
 
   function updateLoopStartFields() {
-    const customOption = f.loopStartBehavior.querySelector('option[value="custom"]');
-    customOption.disabled = !userCanAccessShortTermSchedule();
     $("#loopCustomStartFields").classList.toggle("invisible", f.loopStartBehavior.value !== "custom");
     const calendarStartControlsHidden = ["duration", "chance"].includes(f.mode.value) || shortTermCustomStartSelected();
     $("#startOverrideRow").classList.toggle("invisible", calendarStartControlsHidden);
@@ -3067,10 +2885,6 @@
   }
   async function saveTemplateFromTimer(t){
     if (t.style === "wheel" && (!canUseWheel() || !t.wheel)) return;
-    if (t.style === "pro" && !userCanUseProMode()) {
-      alert("Pro Mode templates require Beta Tester or higher accounts.");
-      return;
-    }
     if (t.style === "pro") ensureProSplitState(t);
     const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, stack:t.stack, percentDigits:t.percentDigits, format: resolveFormatForUnits(t.units, t.format),
       awakeFullscreen:t.awakeFullscreen, awakeBoard:t.awakeBoard, fullscreenPlacement:t.fullscreenPlacement,
@@ -3339,7 +3153,7 @@
       select.setAttribute("aria-label", `Animation ${index + 1} style`);
       for (const option of [...select.options]) {
         option.hidden = option.disabled = false;
-        if (option.value === "wheel" || (option.value === "pro" && !userCanUseProMode()) ||
+        if (option.value === "wheel" ||
           (option.value === "multibar" && depth >= STACK_DEPTH_LIMIT - 1)) option.remove();
       }
       select.value = entry?.style || "bar";
@@ -3605,14 +3419,6 @@
     });
     loadWheelCountdown(draft.wheel);
     timerStackEditor.load(draft.stack ?? (!id && template?.style !== "multibar" ? { layout: "vertical" } : null), draft);
-    if (f.style) {
-      lastStyleSelection = f.style.value;
-      if (!userCanUseProMode() && f.style.value === "pro") {
-        enforceProModeEligibility(true);
-      } else {
-        enforceProModeEligibility(false);
-      }
-    }
     if (f.smartMethod) f.smartMethod.value = draft.smartMethod || "manifold";
     if (f.smartUrl) f.smartUrl.value = draft.smartUrl || "";
     if (draft.startOverrideMs && typeof draft.startOverrideMs === "number"){
@@ -3755,8 +3561,6 @@
         clearAgentKey();
       }
     }
-    toggleProAccessNotice(false);
-    enforceProModeEligibility(false);
     updateDefaultSettingsSection();
     updateLoopFeatureToggle();
     updatePercentHoverToggle();
@@ -4329,11 +4133,6 @@
       ...(f.style.value === "multibar" ? timerStackEditor.read() : {}),
       wheel, triggers, doneSoundDataUrl:sound, doneTts: isWheel ? "" : f.doneTts.value
     };
-    if (tpl.style === "pro" && !userCanUseProMode()) {
-      toggleProAccessNotice(true);
-      alert("Pro Mode is limited to Beta Tester or higher accounts.");
-      return;
-    }
     if (tpl.style === "pro"){
       tpl.splitStyles = structuredClone(source?.splitStyles || PRO_SPLIT_STYLES);
       tpl.splitSettings = source?.splitSettings ? structuredClone(source.splitSettings) : null;
@@ -4449,7 +4248,6 @@
       : (existing?.mode === "datetime" ? existing.targetMs : null);
     const loopConfig = gatherLoopConfigFromForm(f.mode.value, existing?.loopConfig ?? null, loopReferenceMs);
     if (loopConfig.enabled && loopConfig.startBehavior === "custom") {
-      if (!userCanAccessShortTermSchedule()) { alert("Custom loop starts require an Owner or Beta Tester account."); return; }
       if (!f.loopStartTime.value) { alert("Choose a default loop start time."); return; }
       if (loopConfig.unit === "shortterm") {
         const invalid = invalidShortTermStart(loopConfig, now());
@@ -4485,11 +4283,6 @@
       loopConfig,
       loopCount: existing?.loopCount ?? 0
     };
-    if (base.style === "pro" && !userCanUseProMode()) {
-      toggleProAccessNotice(true);
-      alert("Pro Mode is limited to Beta Tester or higher accounts.");
-      return;
-    }
     const existingMap = new Map(((templateAlertSource || existing || editorSourceTemplate)?.triggers||[]).map(e=>[e.id,e]));
     const triggers = await collectTrEntries(existingMap);
 
@@ -4964,7 +4757,7 @@
     const active = fallbackFullscreenCard || nativeCard;
     const fullscreenCard = active?.parentElement === grid ? active : null;
 
-    $("#pairOpen").hidden = !userCanUseProMode();
+    $("#pairOpen").hidden = !canPairFullscreenTimers();
     $("#pairOpen").disabled = timers.length < 2;
     const visible = [...timers].sort((a,b) =>
       Number(b.pinned === true) - Number(a.pinned === true) || remainingMs(a) - remainingMs(b)
@@ -5607,10 +5400,6 @@
     updateShortTermSummary();
   });
   if (f.loopUnit) f.loopUnit.addEventListener('change', () => {
-    if (f.loopUnit.value === "shortterm" && !userCanAccessShortTermSchedule()) {
-      enforceShortTermScheduleAvailability();
-      return;
-    }
     updateLoopingFieldsForMode();
     if (!suppressLoopUnitChange && f.loopUnit.value === "shortterm") {
       openShortTermDialog({ autoCreate: shortTermEventsDraft.length === 0 });
@@ -5623,16 +5412,13 @@
   }
   if (f.loopMonthlyMode) f.loopMonthlyMode.addEventListener('change', updateLoopingMonthlyModeFields);
   if (f.loopShortTermEditBtn) f.loopShortTermEditBtn.addEventListener('click', () => {
-    if (!userCanAccessShortTermSchedule()) return;
     openShortTermDialog({ autoCreate: shortTermEventsDraft.length === 0 });
   });
   if (addShortTermWeeklyBtn) addShortTermWeeklyBtn.addEventListener('click', () => {
-    if (!userCanAccessShortTermSchedule()) return;
     shortTermDialogEvents.push(createDefaultShortTermEvent("weekly"));
     renderShortTermEventList();
   });
   if (addShortTermSingleBtn) addShortTermSingleBtn.addEventListener('click', () => {
-    if (!userCanAccessShortTermSchedule()) return;
     shortTermDialogEvents.push(createDefaultShortTermEvent("single"));
     renderShortTermEventList();
   });
@@ -5998,12 +5784,12 @@
   }
 
   pairOpen.addEventListener("click", () => {
-    if (!userCanUseProMode() || timers.length < 2) return;
+    if (!canPairFullscreenTimers() || timers.length < 2) return;
     const board = pairBoardTimers();
     openPairPicker(board, lastSplit(board));
   });
   pairOpen.addEventListener("contextmenu", event => {
-    if (!userCanUseProMode() || timers.length < 2) return;
+    if (!canPairFullscreenTimers() || timers.length < 2) return;
     event.preventDefault();
     const board = pairBoardTimers();
     const saved = lastSplit(board);
@@ -6039,7 +5825,7 @@
   }
 
   pairStart.addEventListener("click", () => {
-    if (!userCanUseProMode()) return;
+    if (!canPairFullscreenTimers()) return;
     const ids = pairBoardTimers().map(timer => String(timer.id))
       .filter(id => id === pairFirst.value || id === pairSecond.value);
     if (ids.length !== 2) return;
@@ -6099,8 +5885,7 @@
     alerts.disabled = isWheel || wheelTemplate;
     if (alerts.disabled) alerts.checked = false;
     const groups = templateGroups();
-    const restricted = wheelTemplate && !canUseWheel() ||
-      groups.includes("appearance") && template?.style === "pro" && !userCanUseProMode();
+    const restricted = wheelTemplate && !canUseWheel();
     const crossWheel = groups.includes("appearance") && isWheel !== wheelTemplate;
     $("#templateApplySave").disabled = !template || !groups.length || restricted || crossWheel;
     $("#templateApplySummary").textContent = restricted ? "Your account does not have access to this animation."
