@@ -8,16 +8,23 @@ import { createApp } from '../backend/api.mjs';
 
 test('password recovery revokes sessions and preserves optional authenticator protection', async (t) => {
   let resetLink;
-  t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const message = JSON.parse(options.body);
-    assert.deepEqual(message.to, ['recovery@example.test']);
-    resetLink = new URL(message.text.match(/https:\/\/\S+/)[0]);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === 'https://oauth2.googleapis.com/token') {
+      assert.equal(options.body.get('grant_type'), 'refresh_token');
+      return Response.json({ access_token: 'test-access-token' });
+    }
+    assert.equal(url, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+    assert.equal(options.headers.Authorization, 'Bearer test-access-token');
+    const message = Buffer.from(JSON.parse(options.body).raw, 'base64url').toString();
+    assert.match(message, /To: recovery@example\.test/);
+    resetLink = new URL(message.match(/https:\/\/\S+/)[0]);
     return new Response('{}');
   });
   const store = Object.fromEntries(['user', 'account', 'session', 'verification', 'twoFactor', 'rateLimit'].map(name => [name, []]));
   const origin = 'https://hyper-timer.pages.dev';
   const env = { BETTER_AUTH_SECRET: 'test-only-secret-used-for-hypertimer-engineering', API_URL: origin,
-    ALLOWED_ORIGINS: origin, PASSWORD_RESET_URL: origin + '/', RESEND_API_KEY: 'test', PASSWORD_RESET_FROM: 'test@example.test' };
+    ALLOWED_ORIGINS: origin, PASSWORD_RESET_URL: origin + '/', RECOVERY_GMAIL_CLIENT_ID: 'test', RECOVERY_GMAIL_CLIENT_SECRET: 'test',
+    RECOVERY_GMAIL_REFRESH_TOKEN: 'test', PASSWORD_RESET_FROM: 'test@example.test' };
   const auth = createAuth(memoryAdapter(store), env);
   const app = createApp({ auth, origins: [origin], signupsEnabled: true,
     pool: { query: async () => ({ rows: [{ ready: true }] }) } });
