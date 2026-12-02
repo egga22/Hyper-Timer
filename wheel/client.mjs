@@ -1026,7 +1026,23 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     }
   }
   const queued = state.queue.length;
-  const scheduledCountdown = !!run.nextAt && !run.error && !state.terminal;
+  // Collection can be waiting on the trigger service after a spin is due.
+  // Keep the display on the schedule while that result is being collected.
+  let countdownAt = state.terminal ? undefined : run.nextAt;
+  let countdownStart = state.lastEnd;
+  if (countdownAt !== undefined && countdownAt <= now) {
+    let checked = 0;
+    for (const at of spinTimes(run.schedule, countdownAt - 1)) {
+      if (at > now) {
+        countdownAt = at;
+        break;
+      }
+      countdownStart = at + run.config.total;
+      countdownAt = undefined;
+      if (++checked === 128) break;
+    }
+  }
+  const scheduledCountdown = countdownAt !== undefined;
   const status = run.error || (state.paused
     ? `Playback paused · ${queued} queued`
     : state.queue[0]?.live && now < state.queue[0].revealAt ? 'Preparing spin…'
@@ -1051,7 +1067,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
       }
     }
-    if (run.nextAt && !queued && !state.terminal) {
+    if (run.nextAt > now && !queued && !state.terminal) {
       if (!run.playing && (view.shownAt !== run.nextAt || view.shownConfig !== run.config || view.shownSmooth !== smooth)) {
         view.shownAt = run.nextAt;
         view.shownConfig = run.config;
@@ -1063,12 +1079,12 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
       view.countdown.textContent = 'Syncing countdown…';
       view.progress.hidden = true;
     } else if (scheduledCountdown) {
-      const remaining = Math.max(0, run.nextAt - now);
+      const remaining = countdownAt - now;
       const caption = 'Next spin in ' + countdownTime(remaining);
       if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
       if (!view.progress.hidden) {
         // Playback can pause independently of the schedule that queues spins.
-        paintProgress(view.progress, timer, Math.max(1, run.nextAt - state.lastEnd), remaining, style);
+        paintProgress(view.progress, timer, Math.max(1, countdownAt - countdownStart), remaining, style);
       }
     }
   }
