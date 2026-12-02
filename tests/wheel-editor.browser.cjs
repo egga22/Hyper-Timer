@@ -238,7 +238,7 @@ const assert = require('node:assert/strict');
     await page.locator('#wheelLabel').selectOption('Label_1');
     await page.locator('#wheelInterval').fill('3600');
     await page.locator('#wheelForecast').fill(JSON.stringify({
-      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: .1
+      version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: .0001
     }));
     await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
     await page.locator('#wheelCountdown').evaluate(picker => { picker.closest('details').open = true; });
@@ -392,6 +392,36 @@ const assert = require('node:assert/strict');
     await device.send('Emulation.setTouchEmulationEnabled', { enabled: false });
     await syncedFullscreen.click({ button: 'right' });
     assert.ok(await syncedWheel.evaluate(card => !document.fullscreenElement && card.classList.contains('fullscreen-fallback')));
+    const originalViewport = page.viewportSize();
+    const wheelStack = syncedWheel.locator('.wheel-stack');
+    async function wheelLayout(viewport, columnCount) {
+      await page.setViewportSize(viewport);
+      const targetRows = 4 / columnCount;
+      await page.waitForFunction(rows => {
+        const wheels = [...document.querySelectorAll('.fullscreen-fallback .wheel-stack > svg')];
+        return wheels.length === 4 && new Set(wheels.map(wheel => wheel.getBoundingClientRect().top)).size === rows;
+      }, targetRows);
+      return wheelStack.evaluate(element => {
+        const card = element.closest('.card');
+        const canvas = card.querySelector('.wheel-progress');
+        return {
+          wheelWidth: element.firstElementChild.getBoundingClientRect().width,
+          canvasHeight: canvas.getBoundingClientRect().height,
+          expectedCanvasHeight: Math.min(112, Math.max(64, innerHeight * .12)),
+          selection: getComputedStyle(element.querySelector('.wheel-label text')).userSelect,
+          detailsFit: card.querySelector('.wheel-details').getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom
+        };
+      });
+    }
+    const portrait = await wheelLayout({ width: 500, height: 810 }, 2);
+    assert.ok(portrait.wheelWidth > 220, 'portrait should use the extra width available in a grid');
+    assert.equal(portrait.selection, 'none');
+    const landscape = await wheelLayout({ width: 1100, height: 370 }, 4);
+    for (const layout of [portrait, landscape]) {
+      assert.ok(Math.abs(layout.canvasHeight - layout.expectedCanvasHeight) < 0.1);
+      assert.ok(layout.detailsFit);
+    }
+    await page.setViewportSize(originalViewport);
     await syncedFullscreen.click();
     await page.waitForFunction(() => !document.querySelector('.fullscreen-fallback'));
 

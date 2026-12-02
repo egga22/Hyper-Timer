@@ -90,11 +90,64 @@ function resizeWheel({ icon, wedge, labelAnchor, label }, fraction, { commonColo
   }
 }
 
+const stackLayouts = new WeakMap();
+const wheelAspect = 104 / 110;
+
+function observeWheelLayout(card, display, stack, details) {
+  function layout() {
+    const count = stack.childElementCount;
+    const availableWidth = stack.getBoundingClientRect().width;
+    if (!count || !availableWidth) return;
+
+    const fullscreen = card.matches(':is(:fullscreen, :-webkit-full-screen, .fullscreen-fallback)');
+    const gap = parseFloat(getComputedStyle(stack).columnGap);
+    // Keep dashboard cards compact. Fullscreen can use all space above the details.
+    let height = 320;
+    let maxWheelHeight = 160;
+    if (fullscreen) {
+      const cardStyle = getComputedStyle(card);
+      const displayStyle = getComputedStyle(display);
+      height = card.clientHeight - details.getBoundingClientRect().height - parseFloat(displayStyle.rowGap)
+        - parseFloat(cardStyle.paddingTop) - parseFloat(cardStyle.paddingBottom)
+        - parseFloat(displayStyle.paddingTop) - parseFloat(displayStyle.paddingBottom);
+      maxWheelHeight = height;
+    }
+
+    let bestWidth = 0;
+    let bestColumns = 1;
+    let bestRows = count;
+    for (let columns = count; columns >= 1; columns--) {
+      const rows = Math.ceil(count / columns);
+      const width = Math.floor(Math.min(
+        (availableWidth - (columns - 1) * gap) / columns,
+        (height - (rows - 1) * gap) / rows * wheelAspect,
+        maxWheelHeight * wheelAspect
+      ));
+      // At the same size, prefer fewer rows and avoid unused columns.
+      if (width > bestWidth || (width === bestWidth && rows <= bestRows)) {
+        bestWidth = width;
+        bestColumns = columns;
+        bestRows = rows;
+      }
+    }
+    stack.style.setProperty('--wheel-columns', bestColumns);
+    stack.style.setProperty('--wheel-size', `${bestWidth}px`);
+  }
+
+  const observer = new ResizeObserver(() => {
+    if (display.isConnected) layout();
+    else observer.disconnect();
+  });
+  observer.observe(card);
+  observer.observe(stack);
+  observer.observe(details);
+  stackLayouts.set(stack, layout);
+}
+
 function makeStack(stack, outcome, colors, angles = []) {
   const count = outcome.wheels.length;
-  const columns = Math.min(count, 4);
-  stack.style.setProperty('--wheel-columns', columns);
-  stack.style.setProperty('--wheel-rows', Math.ceil(count / columns));
+  const layout = stackLayouts.get(stack);
+  if (!layout) stack.style.setProperty('--wheel-columns', Math.min(count, 4));
   const wheels = outcome.wheels.map((wheel, index) => {
     const icon = svg('svg');
     icon.setAttribute('viewBox', '-52 -58 104 110');
@@ -133,7 +186,9 @@ function makeStack(stack, outcome, colors, angles = []) {
     positionWheel(rendered, angles[index] ?? 0);
     return rendered;
   });
+  const countChanged = stack.childElementCount !== count;
   stack.replaceChildren(...wheels.map(wheel => wheel.icon));
+  if (countChanged) layout?.();
   return wheels;
 }
 
@@ -752,6 +807,8 @@ export function attachWheel(card, onContinue) {
   display.className = 'wheel-display';
   const stack = document.createElement('div');
   stack.className = 'wheel-stack';
+  const details = document.createElement('div');
+  details.className = 'wheel-details';
   const odds = document.createElement('div');
   odds.className = 'wheel-odds';
   const countdown = document.createElement('div');
@@ -770,8 +827,10 @@ export function attachWheel(card, onContinue) {
   continuation.type = 'button';
   continuation.textContent = 'Continue';
   continuation.onclick = onContinue;
-  display.append(stack, odds, countdown, progress, status, speed, continuation);
+  details.append(odds, countdown, progress, status, speed, continuation);
+  display.append(stack, details);
   card.append(display);
+  observeWheelLayout(card, display, stack, details);
   views.set(card, { stack, odds, countdown, progress, status, speed, continuation });
 }
 
