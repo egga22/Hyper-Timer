@@ -355,7 +355,7 @@
     style: $("#f_style"), color: $("#f_color"), color2: $("#f_color2"), units: $("#f_units"),
     format: $("#f_format"), ring_thickness: $("#f_ring_thickness"),
     ease: $("#f_ease"), tick: $("#f_tick"), ms: $("#f_ms"),
-    mb_bars: $("#f_mb_bars"), mb_ticks: $("#f_mb_ticks"), letters_n: $("#f_letters_n"), lettersPreview: $("#lettersPreview"),
+    mb_bars: $("#f_mb_bars"), mb_ticks: $("#f_mb_ticks"), letters_n: $("#f_letters_n"), lettersPreview: $("#lettersPreview"), lettersSubanimation: $("#f_lettersSubanimation"),
     trList: $("#trList"), addPctBtn: $("#addPctBtn"), addTimeBtn: $("#addTimeBtn"), addIntBtn: $("#addIntBtn"),
     doneSound: $("#f_doneSound"), doneTts: $("#f_doneTts"),
     startWhen: $("#f_startWhen"),
@@ -2959,7 +2959,7 @@
     }
     if (t.style === "pro") ensureProSplitState(t);
     const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, format: resolveFormatForUnits(t.units, t.format),
-      ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n,
+      ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n, lettersSubanimation: normalizeSubanimation(t.lettersSubanimation),
       triggers:t.triggers, doneSoundDataUrl:t.doneSoundDataUrl, doneTts:t.doneTts, name: pickTemplateName(t) };
     if (t.style === "pro"){
       tpl.splitStyles = [...(t.splitStyles||PRO_SPLIT_STYLES)];
@@ -3116,11 +3116,13 @@
   
   function updateStyleUI(){
     const row = document.getElementById('lettersSettings');
+    const subanimation = $("#lettersSubanimationSettings");
     const color2Row = document.getElementById('color2Field');
     const styleVal = f.style ? f.style.value : 'bar';
     const isPro = styleVal === 'pro';
     const isLetters = styleVal === 'letters' || isPro;
-    const isColor = styleVal === 'color' || isPro;
+    const isColor = styleVal === 'color' || isPro || (isLetters && f.lettersSubanimation.value === 'color');
+    subanimation.classList.toggle('invisible', !isLetters);
     if (row) row.classList.toggle('invisible', !isLetters);
     if (color2Row) color2Row.classList.toggle('invisible', !isColor);
     if (isColor && f.color2 && (!f.color2.value || f.color2.value.trim() === '')){
@@ -3128,6 +3130,8 @@
     }
     if (isLetters) updateLettersPreview();
   }
+
+  f.lettersSubanimation.addEventListener("change", updateStyleUI);
 
   let hasTimerFullscreenOverride = false;
 
@@ -3170,7 +3174,7 @@
       units: draftUnits,
       format: template?.format || (draftUnits === "custom" ? getDefaultCustomFormat() : "{HH}:{mm}:{ss}"),
       ring_thickness: template?.ring_thickness ?? 10, ease: template?.ease || "linear", tick: template?.tick ?? 100, ms: template?.ms || "off",
-      dotsCount: template?.dotsCount ?? 60, mb_bars: template?.mb_bars ?? null, mb_ticks: template?.mb_ticks ?? null, letters_n: template?.letters_n ?? null,
+      dotsCount: template?.dotsCount ?? 60, mb_bars: template?.mb_bars ?? null, mb_ticks: template?.mb_ticks ?? null, letters_n: template?.letters_n ?? null, lettersSubanimation: template?.lettersSubanimation,
       triggers: template?.triggers || [], doneSoundDataUrl: template?.doneSoundDataUrl || null, doneTts: template?.doneTts || "", prestigeLevel:0,
       smartMethod: "manifold", smartUrl: ""
     };
@@ -3196,6 +3200,7 @@
     }
     f.ring_thickness.value=draft.ring_thickness??10; f.ease.value=draft.ease||"linear"; f.tick.value=draft.tick??100; f.ms.value=draft.ms||"off";
     f.mb_bars.value = draft.mb_bars ?? ""; f.mb_ticks.value = draft.mb_ticks ?? ""; if (f.letters_n) f.letters_n.value = draft.letters_n ?? "";
+    f.lettersSubanimation.value = normalizeSubanimation(draft.lettersSubanimation);
     if (f.style) {
       lastStyleSelection = f.style.value;
       if (!userCanUseProMode() && f.style.value === "pro") {
@@ -3705,6 +3710,7 @@
       ring_thickness: +f.ring_thickness.value || 10,
       ease: f.ease.value, tick: +f.tick.value || 100, ms: f.ms.value,
       mb_bars: f.mb_bars.value? Math.max(2, Math.min(5, +f.mb_bars.value)) : null,
+      lettersSubanimation: normalizeSubanimation(f.lettersSubanimation.value),
       letters_n: (f.letters_n && f.letters_n.value) ? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
       mb_ticks: f.mb_ticks.value? Math.max(8, Math.min(40, +f.mb_ticks.value)) : null,
       triggers, doneSoundDataUrl:sound, doneTts: f.doneTts.value||""
@@ -3822,6 +3828,7 @@
       ease: f.ease.value, tick: +f.tick.value || 100, ms: f.ms.value,
       mb_bars: f.mb_bars.value? Math.max(2, Math.min(5, +f.mb_bars.value)) : null,
       mb_ticks: f.mb_ticks.value? Math.max(8, Math.min(40, +f.mb_ticks.value)) : null,
+      lettersSubanimation: normalizeSubanimation(f.lettersSubanimation.value),
       letters_n: f.letters_n.value? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
       loopConfig,
       loopCount: existing?.loopCount ?? 0
@@ -4396,13 +4403,13 @@
     if (style==="multibar") return drawMultiBar(cvs,t);
   }
   function ringRadius(cvs, px){ const dpr=window.devicePixelRatio||1; return (px||10)*dpr; }
-  function drawRing(cvs,t){
+  function drawRing(cvs,t,phase=null){
     const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h);
     const cx=w/2, cy=h/2; const lw=ringRadius(cvs, t.ring_thickness||10);
     const expanded = !!cvs.closest("#pairCards");
     const rx = Math.max(1, (expanded ? w : size)/2-lw);
     const ry = Math.max(1, (expanded ? h : size)/2-lw);
-    const p=visualProgress(t); const start=-Math.PI/2;
+    const p=phase ?? visualProgress(t); const start=-Math.PI/2;
     ctx.lineWidth=lw; ctx.strokeStyle='rgba(255,255,255,.08)'; ctx.beginPath(); ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2); ctx.stroke();
     ctx.lineCap='round'; ctx.lineWidth=lw; ctx.strokeStyle=t.color; const end=start+p*Math.PI*2; ctx.beginPath(); ctx.ellipse(cx,cy,rx,ry,0,start,end); ctx.stroke();
   }
@@ -4525,9 +4532,10 @@
     const w = cvs.width, h = cvs.height;
     const fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
     const expanded = isFS || paired;
-    const barH = Math.max(6*dpr, Math.round(bh * 0.04));
-    const barTop = h - barH - 10*dpr;
-    const letterHeight = expanded && frameMs > 1000 ? Math.max(1, barTop) : h;
+    const subanimation = normalizeSubanimation(t.lettersSubanimation);
+    const showSubanimation = frameMs > 1000 && rem > 0 && subanimation !== "none";
+    const subanimationTop = h - subanimationHeight(cvs, subanimation) - 10 * dpr;
+    const letterHeight = expanded && frameMs > 1000 && subanimation !== "none" ? Math.max(1, subanimationTop) : h;
     const pad = Math.max(16, Math.floor(cssH * (isFS ? 0.02 : 0.12))) * dpr;
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     ctx.clearRect(0,0,w,h);
@@ -4551,26 +4559,67 @@
     ctx.fillStyle = t.color || '#6c7bff';
     ctx.fillText(text, w/2, baseline);
 
-    if (frameMs > 1000 && rem > 0){
-      const phase = (elapsed % frameMs) / frameMs;
-      const barPad = Math.max(10*dpr, Math.round(bw * 0.04));
-      const x = barPad, y = barTop;
-      const barW = w - barPad*2;
-      ctx.fillStyle = 'rgba(255,255,255,.10)';
-      ctx.fillRect(x, y, barW, barH);
-      ctx.fillStyle = (t.color || '#6c7bff');
-      ctx.fillRect(x, y, Math.max(0, Math.min(barW, barW*phase)), barH);
+    if (showSubanimation){
+      drawSubanimation(cvs, t, (elapsed % frameMs) / frameMs, subanimation);
     }
   }
+
+  function normalizeSubanimation(style) {
+    return ["none", "ring", "pie", "multibar", "color"].includes(style) ? style : "bar";
+  }
+
+  function subanimationHeight(cvs, style) {
+    const dpr = window.devicePixelRatio || 1;
+    return style === "bar" || style === "color"
+      ? Math.max(6 * dpr, Math.round(cvs.height * .04))
+      : Math.max(1, Math.round(Math.min(cvs.width, cvs.height) * .22));
+  }
+
+  const subanimationCanvases = new WeakMap();
+  function drawSubanimation(cvs, t, phase, style) {
+    style = normalizeSubanimation(style);
+    if (style === "none") return;
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = cvs.getContext("2d");
+    const { width, height } = cvs;
+    const barH = subanimationHeight(cvs, style);
+    const pad = Math.max(10 * dpr, Math.round(width * .04));
+    const y = height - barH - 10 * dpr;
+    const available = Math.max(0, width - pad * 2);
+    if (style === "bar" || style === "color") {
+      ctx.fillStyle = "rgba(255,255,255,.10)";
+      ctx.fillRect(pad, y, available, barH);
+      ctx.fillStyle = style === "color" ? currentAccentColor({ ...t, style }, phase).css : t.color || "#6c7bff";
+      ctx.fillRect(pad, y, available * (style === "color" ? 1 : phase), barH);
+      return;
+    }
+    let inner = subanimationCanvases.get(cvs);
+    if (!inner) {
+      inner = document.createElement("canvas");
+      subanimationCanvases.set(cvs, inner);
+    }
+    const size = barH;
+    const innerWidth = style === "multibar" ? Math.round(available) : size;
+    if (inner.width !== innerWidth || inner.height !== size) {
+      inner.width = innerWidth;
+      inner.height = size;
+    }
+    inner.getContext("2d").clearRect(0, 0, inner.width, inner.height);
+    if (inner.width <= 32 * dpr || inner.height <= 32 * dpr) return;
+    if (style === "ring") drawRing(inner, { ...t, ring_thickness: Math.min(5, t.ring_thickness || 5) }, phase);
+    if (style === "pie") drawPie(inner, t, phase);
+    if (style === "multibar") drawMultiBar(inner, t, phase);
+    ctx.drawImage(inner, (width - inner.width) / 2, y);
+  }
   
-  function drawPie(cvs,t){
+  function drawPie(cvs,t,phase=null){
     const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h); const cx=w/2, cy=h/2; const R=size/2-4*dpr;
-    const p=visualProgress(t); const start=-Math.PI/2; const end=start+p*Math.PI*2;
+    const p=phase ?? visualProgress(t); const start=-Math.PI/2; const end=start+p*Math.PI*2;
     ctx.fillStyle='rgba(255,255,255,.06)'; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
     ctx.fillStyle=t.color; ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,R,start,end); ctx.closePath(); ctx.fill();
   }
 
-  function drawMultiBar(cvs,t){
+  function drawMultiBar(cvs,t,phase=null){
     const ctx=cvs.getContext('2d'); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const pad=16*dpr;
     const plan = t.mb_plan || planMultiBar(Math.max(1000, t.total0 || baseTotal(t)), t.mb_bars||null, t.mb_ticks||null);
     const bars = plan.bars, ticks = plan.ticks, dt = plan.dtMs;
@@ -4580,7 +4629,7 @@
     const total = t.total0 || baseTotal(t);
     const rem = Math.max(0, remainingMs(t));
     const elapsed = Math.max(0, total - rem);
-    const units = elapsed / dt;
+    const units = (phase === null ? elapsed : total * phase) / dt;
 
     let div = 1;
     for (let i=0;i<bars;i++){
@@ -5207,6 +5256,7 @@
       f.ease.value = template.ease || "linear";
       f.tick.value = template.tick ?? 100;
       f.ms.value = template.ms || "off";
+      f.lettersSubanimation.value = normalizeSubanimation(template.lettersSubanimation);
       for (const key of ["mb_bars", "mb_ticks", "letters_n"]) f[key].value = template[key] ?? "";
       f.style.dispatchEvent(new Event("change"));
       f.units.dispatchEvent(new Event("change"));
