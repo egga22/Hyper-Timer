@@ -3150,7 +3150,7 @@
     } else if (!wheelSelected) delete $("#wheelEditor").dataset.open;
     const isPro = styleVal === 'pro';
     const isLetters = styleVal === 'letters' || isPro;
-    const isColor = styleVal === 'color' || isPro || (isLetters && f.lettersSubanimation.value === 'color');
+    const isColor = wheelSelected || styleVal === 'color' || isPro || (isLetters && f.lettersSubanimation.value === 'color');
     subanimation.classList.toggle('invisible', !isLetters);
     if (row) row.classList.toggle('invisible', !isLetters);
     if (color2Row) color2Row.classList.toggle('invisible', !isColor);
@@ -4555,7 +4555,8 @@
     const expanded = isFS || paired;
     const subanimation = normalizeSubanimation(t.lettersSubanimation);
     const showSubanimation = frameMs > 1000 && rem > 0 && subanimation !== "none";
-    const subanimationTop = h - subanimationHeight(cvs, subanimation) - 10 * dpr;
+    const captionSize = Math.max(12, Math.min(20, cssH * .06)) * dpr;
+    const subanimationTop = h - subanimationHeight(cvs, subanimation) - 16 * dpr - captionSize;
     const letterHeight = expanded && frameMs > 1000 && subanimation !== "none" ? Math.max(1, subanimationTop) : h;
     const pad = Math.max(16, Math.floor(cssH * (isFS ? 0.02 : 0.12))) * dpr;
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -4581,23 +4582,29 @@
     ctx.fillText(text, w/2, baseline);
 
     if (showSubanimation){
-      drawSubanimation(cvs, t, (elapsed % frameMs) / frameMs, subanimation);
+      const intoFrame = elapsed % frameMs;
+      drawSubanimation(cvs, t, intoFrame / frameMs, subanimation, frameMs);
+      ctx.font = `600 ${captionSize}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillStyle = "#e8e9ee";
+      ctx.fillText(`Next letter in ${Math.ceil(Math.min(rem, frameMs - intoFrame) / 1000)}s`, w / 2, subanimationTop + captionSize);
     }
   }
 
   function normalizeSubanimation(style) {
-    return ["none", "ring", "pie", "multibar", "color"].includes(style) ? style : "bar";
+    return ["none", "ring", "pie", "multibar", "color", "pro"].includes(style) ? style : "bar";
   }
 
   function subanimationHeight(cvs, style) {
     const dpr = window.devicePixelRatio || 1;
     return style === "bar" || style === "color"
-      ? Math.max(6 * dpr, Math.round(cvs.height * .04))
+      ? Math.max(10 * dpr, Math.round(cvs.height * .04))
       : Math.max(1, Math.round(Math.min(cvs.width, cvs.height) * .22));
   }
 
   const subanimationCanvases = new WeakMap();
-  function drawSubanimation(cvs, t, phase, style) {
+  function drawSubanimation(cvs, t, phase, style, duration) {
     style = normalizeSubanimation(style);
     if (style === "none") return;
     const dpr = window.devicePixelRatio || 1;
@@ -4620,7 +4627,7 @@
       subanimationCanvases.set(cvs, inner);
     }
     const size = barH;
-    const innerWidth = style === "multibar" ? Math.round(available) : size;
+    const innerWidth = ["multibar", "pro"].includes(style) ? Math.round(available) : size;
     if (inner.width !== innerWidth || inner.height !== size) {
       inner.width = innerWidth;
       inner.height = size;
@@ -4630,9 +4637,71 @@
     if (style === "ring") drawRing(inner, { ...t, ring_thickness: Math.min(5, t.ring_thickness || 5) }, phase);
     if (style === "pie") drawPie(inner, t, phase);
     if (style === "multibar") drawMultiBar(inner, t, phase);
+    if (style === "pro") drawCountdownStyle(inner, t, phase, duration, "pro", false);
     ctx.drawImage(inner, (width - inner.width) / 2, y);
   }
   
+  function drawWheelCountdown(cvs, timer, duration, remaining, style) {
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.round(cvs.clientWidth * dpr);
+    const height = Math.round(cvs.clientHeight * dpr);
+    if (!width || !height) return;
+    if (cvs.width !== width || cvs.height !== height) {
+      cvs.width = width;
+      cvs.height = height;
+    }
+    cvs.getContext("2d").clearRect(0, 0, width, height);
+    const phase = clamp(1 - remaining / duration, 0, 1);
+    drawCountdownStyle(cvs, timer, phase, duration, style, true);
+  }
+
+  function drawCountdownStyle(cvs, timer, phase, duration, style, allowLetters) {
+    const ctx = cvs.getContext("2d");
+    const { width, height } = cvs;
+    const color = timer.color || "#6c7bff";
+    const model = { color, color2: timer.color2, total0: duration, ring_thickness: 5 };
+    if (style === "ring") return drawRing(cvs, model, phase);
+    if (style === "pie") return drawPie(cvs, model, phase);
+    if (style === "multibar") return drawMultiBar(cvs, model, phase);
+
+    if (style === "pro") {
+      const parts = PRO_SPLIT_STYLES.filter(part => allowLetters || part !== "letters");
+      const gap = Math.min(8, Math.floor(width / 24));
+      const column = Math.floor((width - gap * (parts.length - 1)) / parts.length);
+      let panel = subanimationCanvases.get(cvs);
+      if (!panel) {
+        panel = document.createElement("canvas");
+        subanimationCanvases.set(cvs, panel);
+      }
+      if (panel.width !== column || panel.height !== height) {
+        panel.width = column;
+        panel.height = height;
+      }
+      for (const [index, part] of parts.entries()) {
+        const panelContext = panel.getContext("2d");
+        panelContext.clearRect(0, 0, column, height);
+        drawCountdownStyle(panel, model, phase, duration, part, allowLetters);
+        ctx.drawImage(panel, index * (column + gap), 0);
+      }
+      return;
+    }
+
+    if (style === "letters") {
+      const plan = planLetters(duration);
+      ctx.font = `700 ${Math.max(1, Math.min(height * .7, width / plan.n))}px monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = color;
+      ctx.fillText(lettersFromIndex(Math.floor(phase * plan.frames), plan.n), width / 2, height / 2, width);
+      return;
+    }
+
+    ctx.fillStyle = "rgba(255,255,255,.12)";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = style === "color" ? currentAccentColor({ ...model, style }, phase).css : color;
+    ctx.fillRect(0, 0, style === "color" ? width : width * phase, height);
+  }
+
   function drawPie(cvs,t,phase=null){
     const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h); const cx=w/2, cy=h/2; const R=size/2-4*dpr;
     const p=phase ?? visualProgress(t); const start=-Math.PI/2; const end=start+p*Math.PI*2;
@@ -4644,13 +4713,12 @@
     const ctx=cvs.getContext('2d'); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const pad=16*dpr;
     const plan = t.mb_plan || planMultiBar(Math.max(1000, t.total0 || baseTotal(t)), t.mb_bars||null, t.mb_ticks||null);
     const bars = plan.bars, ticks = plan.ticks, dt = plan.dtMs;
-    const areaW = w - pad*2;
-    const barH=(h-pad*2)/bars * .68, gap=(h-pad*2)/bars * .32;
+    const areaW = Math.max(0, w - pad*2);
+    const barH=Math.max(0, h-pad*2)/bars * .68, gap=Math.max(0, h-pad*2)/bars * .32;
 
     const total = t.total0 || baseTotal(t);
-    const rem = Math.max(0, remainingMs(t));
-    const elapsed = Math.max(0, total - rem);
-    const units = (phase === null ? elapsed : total * phase) / dt;
+    const elapsed = phase === null ? Math.max(0, total - Math.max(0, remainingMs(t))) : total * phase;
+    const units = elapsed / dt;
 
     let div = 1;
     for (let i=0;i<bars;i++){
@@ -4724,7 +4792,7 @@
       const cards = cardsById.get(String(t.id));
       if (!cards?.length) return;
       if (t.style === "wheel") {
-        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawSubanimation);
+        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawWheelCountdown);
         return;
       }
       const template = t.units==="custom" ? resolveCustomFormatValue(t.format) : null;

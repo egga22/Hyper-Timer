@@ -420,6 +420,14 @@ function spinAppearance(config) {
   return { minimums, count, colors, animation };
 }
 
+function countdownTime(ms) {
+  const seconds = Math.ceil(ms / 1000);
+  const days = Math.floor(seconds / 86400);
+  const clock = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => String(value).padStart(2, '0')).join(':');
+  return days ? `${days}d ${clock}` : clock;
+}
+
 export function attachWheel(card, onContinue) {
   const display = document.createElement('div');
   display.className = 'wheel-display';
@@ -427,6 +435,8 @@ export function attachWheel(card, onContinue) {
   stack.className = 'wheel-stack';
   const odds = document.createElement('div');
   odds.className = 'wheel-odds';
+  const countdown = document.createElement('div');
+  countdown.className = 'wheel-countdown';
   const progress = document.createElement('canvas');
   progress.className = 'wheel-progress';
   progress.width = 560;
@@ -441,9 +451,9 @@ export function attachWheel(card, onContinue) {
   continuation.type = 'button';
   continuation.textContent = 'Continue';
   continuation.onclick = onContinue;
-  display.append(stack, odds, progress, status, speed, continuation);
+  display.append(stack, odds, countdown, progress, status, speed, continuation);
   card.append(display);
-  views.set(card, { stack, odds, progress, status, speed, continuation });
+  views.set(card, { stack, odds, countdown, progress, status, speed, continuation });
 }
 
 export function updateWheels(cards, timer, user, paintProgress) {
@@ -466,7 +476,11 @@ export function updateWheels(cards, timer, user, paintProgress) {
     view.status.textContent = run.error || (state.terminal === 'expired' && !state.queue.length ? 'Expired' : '');
     view.speed.hidden = state.queue.length < 2;
     view.continuation.hidden = state.terminal !== 'expired' || !!state.queue.length;
-    view.progress.hidden = !run.nextAt || !!state.queue.length || !!run.error || !!state.terminal || timer.wheel.countdown === 'none';
+    const waiting = !!run.nextAt && !state.queue.length && !run.error && !state.terminal;
+    const style = timer.wheel.countdown || 'bar';
+    view.countdown.hidden = !waiting;
+    view.progress.hidden = !waiting || style === 'none';
+    view.progress.dataset.style = style;
     if (!view.stack.childElementCount && state.lastEntry && !state.queue.length) {
       const { config, odds, confirmed, seed } = state.lastEntry;
       const last = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
@@ -485,8 +499,12 @@ export function updateWheels(cards, timer, user, paintProgress) {
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(nextOdds.logGreen));
         view.shownAt = run.nextAt;
       }
-      view.progress.getContext('2d').clearRect(0, 0, view.progress.width, view.progress.height);
-      if (!view.progress.hidden) paintProgress(view.progress, timer, Math.max(0, Math.min(1, (now - state.lastEnd) / (run.nextAt - state.lastEnd))), timer.wheel.countdown);
+      if (waiting) {
+        const remaining = Math.max(0, run.nextAt - now);
+        const caption = 'Next spin in ' + countdownTime(remaining);
+        if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
+        if (!view.progress.hidden) paintProgress(view.progress, timer, Math.max(1, run.nextAt - state.lastEnd), remaining, style);
+      }
     }
   }
   if (run.playing || document.hidden || !active.length || !state.queue.length) return;

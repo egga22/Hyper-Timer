@@ -41,6 +41,7 @@ const expose = `window.fullscreenTest = {
       const context = canvas.getContext('2d');
       let frame;
       context.fillText = (text, x, y) => {
+        if (text.startsWith("Next letter in ")) return;
         const metrics = context.measureText(text);
         frame = { text, top: y - metrics.actualBoundingBoxAscent,
           bottom: y + metrics.actualBoundingBoxDescent,
@@ -81,19 +82,22 @@ const expose = `window.fullscreenTest = {
       const context = canvas.getContext('2d');
       let bars = 0;
       let canvasComposites = 0;
+      let caption = "";
+      context.fillText = text => { if (text.startsWith("Next letter in ")) caption = text; };
       context.fillRect = () => bars++;
       context.drawImage = () => canvasComposites++;
-      return [[1000, 'ring'], [1001, 'ring'], [1001, 'none'], [1001, undefined]].map(([frameMs, style]) => {
+      return [[1000, 'ring'], [1001, 'ring'], [1001, 'none'], [1001, undefined], [5000, 'pro']].map(([frameMs, style]) => {
         const total = 25 * frameMs;
         bars = canvasComposites = 0;
+        caption = "";
         fullscreenTest.drawLetters(canvas, {
           total0: total, paused: true, leftWhenPaused: total - 500,
           letters_n: 1, lettersSubanimation: style, color: '#6c7bff'
         });
-        return [bars, canvasComposites];
+        return [bars, canvasComposites, caption];
       });
     });
-    assert.deepEqual(subanimationDrawCounts, [[0, 0], [0, 1], [0, 0], [2, 0]]);
+    assert.deepEqual(subanimationDrawCounts, [[0, 0, ""], [0, 1, "Next letter in 1s"], [0, 0, ""], [2, 0, "Next letter in 1s"], [0, 1, "Next letter in 5s"]]);
     const base = { name: 'Layout regression', mode: 'duration', duration: 3600000,
       total0: 3600000, start: Date.now() - 900000, color: '#6c7bff', color2: '#ff0000',
       units: 'hms', tick: 16, ms: 'off', triggers: [], loopConfig: { enabled: false } };

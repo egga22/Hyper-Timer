@@ -317,8 +317,10 @@ button.pill{background:transparent; cursor:pointer}
 .wheel-stack { display: grid; width: min(100%, 64rem); grid-template-columns: repeat(var(--wheel-columns, 3), minmax(0, 1fr)); gap: .4rem; }
 .wheel-stack svg { width: 100%; max-height: var(--wheel-height, 160px); overflow: visible; }
 .wheel-odds { font-size: clamp(1.15rem, 3.5vw, 2.5rem); font-weight: 800; }
-.wheel-progress { display: block; width: min(80%, 28rem); height: 30px; }
+.wheel-countdown { font-size: clamp(1rem, 2.8vw, 1.75rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+.wheel-progress { display: block; width: min(100%, 34rem); height: clamp(64px, 12vh, 112px); }
+.wheel-progress:is([data-style="bar"], [data-style="color"]) { height: 16px; border-radius: 8px; }
 .card:is(:fullscreen, .fullscreen-fallback)[data-display-style="wheel"] .wheel-display { box-sizing: border-box; padding: 52px 14px 14px; }
-.card:is(:fullscreen, .fullscreen-fallback)[data-display-style="wheel"] .wheel-stack { --wheel-height: min(38vh, calc(68vh / var(--wheel-rows, 1))); }
+.card:is(:fullscreen, .fullscreen-fallback)[data-display-style="wheel"] .wheel-stack { --wheel-height: min(38vh, calc(58vh / var(--wheel-rows, 1))); }
 
 .wheel-display [hidden], #wheelEditor[hidden] { display: none !important; }
