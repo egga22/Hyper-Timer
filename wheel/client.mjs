@@ -1,0 +1,514 @@
+import { compileForecast, planOutcome } from './model.mjs';
+import { parseWeeklyRules, planFixedSchedule, spinTimes } from './schedule.mjs';
+import { angleAt, planMotion } from './animation.mjs';
+
+const $ = id => document.getElementById(id);
+const COLORS = ['green', 'red', 'yellow'];
+const DEFAULT_COLORS = { green: '#53cc79', red: '#bd414b', yellow: '#ffcd43' };
+const field = name => $('wheel' + name);
+const colorField = color => color[0].toUpperCase() + color.slice(1);
+const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
+  : n > .99999999 && n < 1 ? '>99.999999%' : `${+(n * 100).toPrecision(5)}%`;
+const dateInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+
+async function gmail(action, body) {
+  if (!window.HyperTimerCloud?.configured) throw new Error('The cloud service is unavailable.');
+  return window.HyperTimerCloud.wheel(action, body);
+}
+
+async function connectGmail() {
+  const state = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const name = 'wheel-gmail-' + state;
+  const popup = window.open('about:blank', name);
+  if (!popup) throw new Error('Allow popups for Hyper Timer and try again.');
+  try {
+    const connection = await gmail('connect?state=' + state, {});
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = connection.bind;
+    form.target = name;
+    for (const [key, value] of Object.entries({ state, url: connection.url })) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = key;
+      input.value = value;
+      form.append(input);
+    }
+    document.body.append(form);
+    form.submit();
+    form.remove();
+    return new Promise(resolve => {
+      const poll = setInterval(() => {
+        if (popup.closed) {
+          clearInterval(poll);
+          resolve();
+        }
+      }, 500);
+    });
+  } catch (error) {
+    popup.close();
+    throw error;
+  }
+}
+
+function makeStack(stack, outcome, colors) {
+  const count = outcome.wheels.length;
+  const columns = Math.min(count, 4);
+  stack.style.setProperty('--wheel-columns', columns);
+  stack.style.setProperty('--wheel-rows', Math.ceil(count / columns));
+  const fraction = outcome.rareFraction;
+  const angle = fraction * Math.PI * 2;
+  return stack.replaceChildren(...outcome.wheels.map(wheel => {
+    const icon = svg('svg');
+    icon.setAttribute('viewBox', '-52 -58 104 110');
+    icon.setAttribute('aria-label', `${percent(1 - fraction)} ${wheel.commonColor}; ${percent(fraction)} ${wheel.rareColor}`);
+    icon.setAttribute('role', 'img');
+    const dial = svg('g');
+    const circle = svg('circle');
+    circle.setAttribute('r', '47');
+    circle.setAttribute('fill', colors[wheel.commonColor]);
+    const wedge = svg('path');
+    wedge.setAttribute('d', `M 0 0 L 0 -47 A 47 47 0 ${fraction > .5 ? 1 : 0} 1 ${47 * Math.sin(angle)} ${-47 * Math.cos(angle)} Z`);
+    wedge.setAttribute('fill', colors[wheel.rareColor]);
+    dial.append(circle, wedge);
+    const primary = svg('text');
+    const complement = svg('text');
+    const largeIsRare = fraction > .5;
+    const smaller = Math.min(fraction, 1 - fraction);
+    const middle = largeIsRare ? angle / 2 : (Math.PI * 2 + angle) / 2;
+    const x = 23 * Math.sin(middle);
+    const y = -23 * Math.cos(middle);
+    for (const [node, lineY, size, label] of [
+      [primary, y + 2, 12, percent(1 - smaller)],
+      [complement, y + 11, 6, `(100% − ${percent(smaller)})`]
+    ]) {
+      node.setAttribute('x', x);
+      node.setAttribute('y', lineY);
+      node.setAttribute('text-anchor', 'middle');
+      node.setAttribute('font-size', size);
+      node.setAttribute('font-weight', '700');
+      node.setAttribute('fill', 'white');
+      node.setAttribute('stroke', '#111218');
+      node.setAttribute('stroke-width', '1.6');
+      node.setAttribute('paint-order', 'stroke');
+      node.textContent = label;
+    }
+    dial.append(primary, complement);
+    const pointer = svg('path');
+    pointer.setAttribute('d', 'M -5 -55 L 5 -55 L 0 -43 Z');
+    pointer.setAttribute('fill', '#fff');
+    icon.append(dial, pointer);
+    return icon;
+  }));
+}
+
+const replaying = new WeakMap();
+function animate(stack, outcome, colors, motion, speed = 1) {
+  makeStack(stack, outcome, colors);
+  const previous = replaying.get(stack);
+  if (previous) previous.cancelled = true;
+  const playback = { cancelled: false };
+  replaying.set(stack, playback);
+  const dials = [...stack.children].map(icon => icon.firstElementChild);
+  const begin = performance.now();
+  return new Promise(resolve => {
+    function frame(now) {
+      if (playback.cancelled || !stack.isConnected) return resolve(false);
+      const elapsed = (now - begin) * speed;
+      dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${angleAt(motion.wheels[i], elapsed) % 360})`));
+      if (elapsed < motion.duration) requestAnimationFrame(frame);
+      else resolve(true);
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
+function profileKey() {
+  const ua = navigator.userAgent;
+  const os = /Android/i.test(ua) ? 'android'
+    : /iPhone|iPad|iPod/i.test(ua) || (/Mac/i.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
+    : /Windows/i.test(ua) ? 'windows' : /Mac/i.test(ua) ? 'macos' : /Linux/i.test(ua) ? 'linux' : 'other';
+  return os + '-' + [screen.width, screen.height].sort((a, b) => a - b).join('x');
+}
+
+function minimumKey(user, timer) {
+  return `hyperTimer_wheel_min_${user}_${profileKey()}_${timer}`;
+}
+
+function localMinimums(user, timer) {
+  try { return JSON.parse(localStorage.getItem(minimumKey(user, timer))); }
+  catch { return null; }
+}
+
+function readMinimums() {
+  const common = +field('Minimum').value;
+  return Object.fromEntries(COLORS.map(color => {
+    const value = field('Minimum' + colorField(color)).value;
+    return [color, +(value || (color === 'yellow' ? 5 : common)) / 100];
+  }));
+}
+
+function readColors() {
+  return Object.fromEntries(COLORS.map(color => [color, field(colorField(color)).value]));
+}
+
+function readEditor(existing, preview) {
+  const settings = existing?.wheel;
+  const now = Date.now();
+  const cutoff = +new Date(field('Cutoff').value);
+  if (!(cutoff > now)) throw new Error('Choose a cutoff in the future.');
+  const interval = Math.round(+field('Interval').value * 1000);
+  const schedule = field('Schedule').value;
+  const previous = settings && { interval: settings.interval, schedule: settings.schedule, anchor: settings.anchor, offset: settings.offset };
+  const isRestore = field('Temporary').dataset.revert === 'true';
+  const unchanged = previous?.interval === interval && previous?.schedule === schedule;
+  const original = isRestore ? null : field('Temporary').checked ? settings?.original || previous : null;
+  const offset = (isRestore ? settings?.original?.offset : unchanged ? previous.offset : null) ?? -new Date().getTimezoneOffset();
+  const anchor = (isRestore ? settings?.original?.anchor : unchanged ? previous.anchor : null) ?? now;
+  const model = JSON.parse(field('Forecast').value);
+  const forecast = compileForecast(model);
+  const label = field('Label').value;
+  if (!preview && !label) throw new Error('Connect Gmail and choose a label.');
+  const animation = {
+    duration: Math.round(+field('Duration').value * 1000), mode: field('DurationMode').value,
+    minDegrees: +field('MinDegrees').value, maxDegrees: +field('MaxDegrees').value
+  };
+  const colors = readColors();
+  const minimums = readMinimums();
+  const from = now;
+  const config = { anchor, offset, cutoff, interval, week: parseWeeklyRules(schedule) };
+  const previousStart = settings?.lastAt ?? now;
+  const previousEnd = Math.max(previousStart, settings?.lastEnd ?? now);
+  const next = () => spinTimes(config, Math.max(from, previousEnd));
+  const { count, total } = planFixedSchedule(forecast, next, Math.max(previousStart, forecast.start), minimums, animation.duration, animation.mode, Math.max(previousEnd, forecast.start));
+  const first = next().next().value;
+  const initial = forecast.spinOdds(Math.max(previousStart, forecast.start), Math.max(previousEnd, forecast.start), first);
+  const example = planOutcome(initial, minimums, count, false);
+  planMotion(example, animation);
+  return {
+    anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label,
+    count, total, nextAt: first, startedAt: settings?.label === label ? settings.startedAt : now,
+    lastAt: Math.max(previousStart, forecast.start), lastEnd: Math.max(previousEnd, forecast.start),
+    countdown: field('Countdown').value
+  };
+}
+
+export function setupEditor() {
+  let editing;
+  let owner;
+  let labelLoad = 0;
+  async function loadLabels(selected = editing?.wheel?.label) {
+    const call = ++labelLoad;
+    try {
+      const data = await gmail('labels');
+      if (call !== labelLoad) return;
+      field('Label').replaceChildren(new Option('Choose a label', ''), ...data.labels.map(label => new Option(label.name, label.id)));
+      field('Label').value = selected || '';
+      field('GmailStatus').textContent = 'Gmail connected.';
+      field('Connect').hidden = true;
+      field('Disconnect').hidden = false;
+    } catch (error) {
+      if (call !== labelLoad) return;
+      field('Label').replaceChildren(new Option('Connect Gmail', ''));
+      field('GmailStatus').textContent = error.message;
+      field('Connect').hidden = false;
+      field('Disconnect').hidden = true;
+    }
+  }
+  field('Connect').onclick = async () => {
+    try { await connectGmail(); await loadLabels(); }
+    catch (error) { field('GmailStatus').textContent = error.message; }
+  };
+  field('RefreshLabels').onclick = () => loadLabels();
+  field('Disconnect').onclick = async () => {
+    try { await gmail('disconnect', {}); await loadLabels(); }
+    catch (error) { field('GmailStatus').textContent = error.message; }
+  };
+  field('TestLabel').onclick = async () => {
+    try {
+      const { matches } = await gmail('test', { label: field('Label').value });
+      field('Matches').replaceChildren(...matches.map(match => {
+        const item = document.createElement('li');
+        item.textContent = `${match.from} · ${match.subject} · ${new Date(match.at).toLocaleString()}`;
+        return item;
+      }));
+      field('GmailStatus').textContent = matches.length ? `${matches.length} recent matches.` : 'No recent messages with this label.';
+    } catch (error) { field('GmailStatus').textContent = error.message; }
+  };
+  field('ForecastFile').onchange = async () => {
+    const file = field('ForecastFile').files[0];
+    if (file) field('Forecast').value = await file.text();
+  };
+  field('Revert').onclick = () => {
+    const original = editing?.wheel?.original;
+    if (!original) return;
+    field('Interval').value = original.interval / 1000;
+    field('Schedule').value = original.schedule;
+    field('Temporary').checked = false;
+    field('Temporary').dataset.revert = 'true';
+  };
+  field('Validate').onclick = () => {
+    try {
+      const config = readEditor(editing, true);
+      const forecast = compileForecast(config.model);
+      const odds = forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt);
+      const outcome = planOutcome(odds, config.minimums, config.count, false);
+      field('EditorPreview').className = 'wheel-stack';
+      void animate(field('EditorPreview'), outcome, config.colors, planMotion(outcome, config.animation));
+      field('EditorStatus').textContent = `${config.count} wheel(s) · ${percent(Math.exp(odds.logGreen))} overall · First spin ${new Date(config.nextAt).toLocaleString()}`;
+    } catch (error) { field('EditorStatus').textContent = error.message; }
+  };
+  function previewWedges() {
+    const minimums = readMinimums();
+    const colors = readColors();
+    for (const color of COLORS) if (!(minimums[color] > 0 && minimums[color] <= .5)) return;
+    for (const [i, color] of COLORS.entries()) {
+      const preview = field('WedgePreview').children[i] || field('WedgePreview').appendChild(document.createElement('div'));
+      preview.className = 'wheel-stack';
+      makeStack(preview, { rareFraction: minimums[color], wheels: [{ rareColor: color, commonColor: 'base' }] }, { ...colors, base: '#484b56' });
+    }
+  }
+  $('wheelEditor').addEventListener('input', previewWedges);
+  return {
+    open(timer, userId) {
+      editing = timer;
+      owner = userId;
+      const settings = timer?.wheel;
+      const now = Date.now();
+      field('Cutoff').value = dateInput(settings?.cutoff > now ? settings.cutoff : now + 7 * 86400000);
+      field('Interval').value = (settings?.interval ?? 3600000) / 1000;
+      field('Schedule').value = settings?.schedule || '';
+      field('Forecast').value = JSON.stringify(settings?.model ?? {
+        version: 1, start: new Date(now).toISOString(), intervals: [], tailRatePerHour: .01
+      }, null, 2);
+      field('Duration').value = (settings?.animation.duration ?? 1000) / 1000;
+      field('DurationMode').value = settings?.animation.mode || 'per-wheel';
+      field('MinDegrees').value = settings?.animation.minDegrees ?? 360;
+      field('MaxDegrees').value = settings?.animation.maxDegrees ?? 1080;
+      field('Countdown').value = settings?.countdown || 'bar';
+      const selectedMinimums = (timer && localMinimums(owner, timer.id)) || settings?.minimums;
+      const baseMinimum = selectedMinimums?.green ?? .05;
+      field('Minimum').value = +(baseMinimum * 100).toFixed(6);
+      for (const color of COLORS) {
+        field(colorField(color)).value = settings?.colors[color] ?? DEFAULT_COLORS[color];
+        const value = selectedMinimums?.[color];
+        const fallback = color === 'yellow' ? .05 : baseMinimum;
+        field('Minimum' + colorField(color)).value = value !== undefined && value !== fallback ? +(value * 100).toFixed(6) : '';
+      }
+      field('Temporary').checked = !!settings?.original;
+      delete field('Temporary').dataset.revert;
+      field('Revert').hidden = !settings?.original;
+      field('EditorPreview').replaceChildren();
+      field('Matches').replaceChildren();
+      field('EditorStatus').textContent = '';
+      previewWedges();
+      void loadLabels();
+    },
+    async save(timer, id) {
+      const config = readEditor(timer, false);
+      await gmail('validate', { label: config.label });
+      localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
+      const originalMinimums = timer?.wheel?.minimums;
+      if (!originalMinimums) return config;
+      const forecast = compileForecast(config.model);
+      const schedule = { ...config, week: parseWeeklyRules(config.schedule) };
+      const planned = planFixedSchedule(forecast, () => spinTimes(schedule, config.nextAt - 1),
+        config.lastAt, originalMinimums, config.animation.duration, config.animation.mode, config.lastEnd);
+      return { ...config, minimums: originalMinimums, ...planned };
+    }
+  };
+}
+
+const views = new WeakMap();
+const runs = new Map();
+
+function getRun(timer, user) {
+  const id = `hyperTimer_wheel_${user}_${profileKey()}_${timer.id}`;
+  let run = runs.get(id);
+  if (run?.source === timer.wheel) return run;
+  if (!run) {
+    let stored;
+    try { stored = JSON.parse(localStorage.getItem(id)); } catch {}
+    run = { id, stored, retryAt: 0, pending: false };
+    runs.set(id, run);
+  }
+  const original = timer.wheel;
+  const override = localMinimums(user, timer.id);
+  let config = original;
+  if (override && COLORS.some(color => override[color] !== original.minimums[color])) {
+    const forecast = compileForecast(original.model);
+    const schedule = { ...original, week: parseWeeklyRules(original.schedule) };
+    const planned = planFixedSchedule(forecast, () => spinTimes(schedule, original.nextAt - 1),
+      original.lastAt, override, original.animation.duration, original.animation.mode, original.lastEnd);
+    config = { ...original, minimums: override, ...planned };
+  }
+  const stored = run.stored;
+  if (stored?.startedAt !== config.startedAt || stored?.label !== config.label) {
+    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], lastAt: config.lastAt, lastEnd: config.lastEnd };
+  } else if (stored?.terminal === 'expired' && config.cutoff > stored.cutoff) {
+    delete stored.terminal;
+    delete stored.finalQueued;
+  }
+  run.config = config;
+  run.source = original;
+  run.forecast = compileForecast(config.model);
+  run.schedule = { ...config, week: parseWeeklyRules(config.schedule) };
+  run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, run.stored.lastAt, run.stored.lastEnd)).next().value;
+  return run;
+}
+
+function saveRun(run) {
+  try { localStorage.setItem(run.id, JSON.stringify(run.stored)); }
+  catch { run.error = 'Browser storage is full. Keep Hyper Timer open to retain this queue.'; }
+}
+
+async function collectDue(run, now) {
+  if (run.pending || run.stored.terminal || run.retryAt > now ||
+      now < Math.min(run.nextAt ?? Infinity, run.config.cutoff)) return;
+  const config = run.config;
+  run.pending = true;
+  try {
+    const { earliest } = await gmail('matches', { label: config.label, since: config.startedAt, cutoff: config.cutoff });
+    if (run.config !== config) return;
+    run.error = '';
+    const state = run.stored;
+    // Queue a bounded number at a time so restoring an old timer cannot block
+    // the browser while processing a long run of near-continuous spins.
+    let processed = 0;
+    for (; processed < 128 && run.nextAt <= now; processed++) {
+      const at = run.nextAt;
+      const confirmed = earliest !== null && earliest <= at;
+      const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, at);
+      state.queue.push({ odds, confirmed, seed: Math.random(), config: spinAppearance(config) });
+      state.lastAt = at;
+      state.lastEnd = at + config.total;
+      run.nextAt = spinTimes(run.schedule, at).next().value;
+      if (confirmed) {
+        state.terminal = 'confirmed';
+        break;
+      }
+    }
+    if (!state.terminal && !run.nextAt && now >= config.cutoff) {
+      if (earliest !== null && earliest <= config.cutoff) {
+        const at = Math.max(config.cutoff, state.lastEnd + 1);
+        const exact = run.forecast.spinOdds(state.lastAt, state.lastEnd, at);
+        // A cutoff reveal is outside the recurring schedule. Use the latest
+        // scheduled odds if the short cutoff interval cannot use this stack.
+        let odds = exact;
+        try { planOutcome(odds, config.minimums, config.count, true); }
+        catch { odds = state.queue.at(-1)?.odds ?? state.lastOdds ?? run.forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt); }
+        state.queue.push({ odds, confirmed: true, seed: Math.random(), config: spinAppearance(config) });
+        state.terminal = 'confirmed';
+      } else state.terminal = 'expired';
+      state.cutoff = config.cutoff;
+    }
+    saveRun(run);
+  } catch (error) {
+    run.error = error.message;
+    run.retryAt = Date.now() + 15000;
+  } finally { run.pending = false; }
+}
+
+function seeded(seed) {
+  return () => seed ?? 0;
+}
+
+function spinAppearance(config) {
+  const { minimums, count, colors, animation } = config;
+  return { minimums, count, colors, animation };
+}
+
+export function attachWheel(card, onContinue) {
+  const display = document.createElement('div');
+  display.className = 'wheel-display';
+  const stack = document.createElement('div');
+  stack.className = 'wheel-stack';
+  const odds = document.createElement('div');
+  odds.className = 'wheel-odds';
+  const progress = document.createElement('canvas');
+  progress.className = 'wheel-progress';
+  progress.width = 560;
+  progress.height = 180;
+  const status = document.createElement('div');
+  status.setAttribute('role', 'status');
+  const speed = document.createElement('select');
+  speed.setAttribute('aria-label', 'Wheel replay speed');
+  speed.append(...[1, 2, 4, 8, 16].map(n => new Option(n + '× replay', n)));
+  const continuation = document.createElement('button');
+  continuation.className = 'btn';
+  continuation.type = 'button';
+  continuation.textContent = 'Continue';
+  continuation.onclick = onContinue;
+  display.append(stack, odds, progress, status, speed, continuation);
+  card.append(display);
+  views.set(card, { stack, odds, progress, status, speed, continuation });
+}
+
+export function updateWheels(cards, timer, user, paintProgress) {
+  if (!timer.wheel) return;
+  let run;
+  try {
+    run = getRun(timer, user);
+  } catch (error) {
+    for (const card of cards) {
+      const view = views.get(card);
+      if (view) view.status.textContent = error.message;
+    }
+    return;
+  }
+  const now = Date.now();
+  const state = run.stored;
+  if (!document.hidden && state.queue.length < 128) void collectDue(run, now);
+  const active = cards.map(card => views.get(card)).filter(Boolean);
+  for (const view of active) {
+    view.status.textContent = run.error || (state.terminal === 'expired' && !state.queue.length ? 'Expired' : '');
+    view.speed.hidden = state.queue.length < 2;
+    view.continuation.hidden = state.terminal !== 'expired' || !!state.queue.length;
+    view.progress.hidden = !run.nextAt || !!state.queue.length || !!run.error || !!state.terminal || timer.wheel.countdown === 'none';
+    if (!view.stack.childElementCount && state.lastEntry && !state.queue.length) {
+      const { config, odds, confirmed, seed } = state.lastEntry;
+      const last = planOutcome(odds, config.minimums, config.count, confirmed, seeded(seed));
+      const motion = planMotion(last, config.animation, [], seeded(seed));
+      makeStack(view.stack, last, config.colors);
+      [...view.stack.children].forEach((icon, index) => {
+        icon.firstElementChild.setAttribute('transform', `rotate(${motion.wheels[index].to % 360})`);
+      });
+      view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
+    }
+    if (run.nextAt && !state.queue.length && !state.terminal) {
+      const nextOdds = run.forecast.spinOdds(state.lastAt, state.lastEnd, run.nextAt);
+      if (view.shownAt !== run.nextAt && !run.playing) {
+        const current = planOutcome(nextOdds, run.config.minimums, run.config.count, false, () => 0);
+        makeStack(view.stack, current, timer.wheel.colors);
+        view.odds.textContent = 'Chance this spin ' + percent(Math.exp(nextOdds.logGreen));
+        view.shownAt = run.nextAt;
+      }
+      view.progress.getContext('2d').clearRect(0, 0, view.progress.width, view.progress.height);
+      if (!view.progress.hidden) paintProgress(view.progress, timer, Math.max(0, Math.min(1, (now - state.lastEnd) / (run.nextAt - state.lastEnd))), timer.wheel.countdown);
+    }
+  }
+  if (run.playing || document.hidden || !active.length || !state.queue.length) return;
+  const entry = state.queue[0];
+  const appearance = entry.config;
+  let motion;
+  try {
+    const outcome = planOutcome(entry.odds, appearance.minimums, appearance.count, entry.confirmed, seeded(entry.seed));
+    motion = planMotion(outcome, appearance.animation, run.angles, seeded(entry.seed));
+    run.playing = true;
+    Promise.all(active.map(view => {
+      view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
+      view.shownAt = null;
+      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value);
+    })).then(results => {
+      if (results.some(Boolean)) {
+        run.angles = motion.wheels.map(wheel => wheel.to % 360);
+        state.queue.shift();
+        state.lastOdds = entry.odds;
+        state.lastEntry = entry;
+        saveRun(run);
+      }
+    }).finally(() => { run.playing = false; });
+  } catch (error) { run.error = error.message; }
+}

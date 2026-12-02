@@ -115,9 +115,8 @@
   }
 
   // --- START: Authentication and Sync Configuration ---
-  const RESTDB_URL = 'https://timerapp-1f65.restdb.io/rest/accounts'; // <-- IMPORTANT: SET THIS
-  const API_KEY = '68a65f75b349a309704b6cab'; // <-- IMPORTANT: SET THIS
-  
+  const cloud = window.HyperTimerCloud;
+
   let currentUser = null;
   let syncInFlight = null;
   let queuedTimerSync = false;
@@ -579,6 +578,25 @@
 
   function getCurrentRole() {
     return currentUser ? extractRoleFromRecord(currentUser) : ROLE_STANDARD;
+  }
+
+  let wheelClient;
+  let wheelEditor;
+  let wheelLoading;
+  function canUseWheel() {
+    return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
+  }
+
+  async function prepareWheelEditor(timer) {
+    wheelLoading ??= import("./wheel/client.mjs").then(client => {
+      wheelClient = client;
+      wheelEditor = client.setupEditor();
+    }).catch(error => {
+      wheelLoading = null;
+      throw error;
+    });
+    await wheelLoading;
+    if (editor.open && f.style.value === "wheel") wheelEditor.open(timer, currentUser.id);
   }
 
   function userCanUseProMode() {
@@ -2218,15 +2236,14 @@
     cloudAccountMissing = false;
     try {
       const userRaw = localStorage.getItem(KEY_USER);
-      if (userRaw) {
+      if (userRaw && cloud?.hasSession()) {
         currentUser = JSON.parse(userRaw);
         if (currentUser) {
           if (!currentUser.id && currentUser._id) {
             currentUser.id = currentUser._id;
           }
           delete currentUser._id;
-          const storedRole = currentUser.role ?? currentUser.Role;
-          currentUser.role = normalizeRole(storedRole);
+          currentUser.role = ROLE_STANDARD;
           delete currentUser.Role;
           localStorage.setItem(KEY_USER, JSON.stringify(currentUser));
         }
@@ -2953,6 +2970,7 @@
     return `${tpl.style} • ${tpl.units} • ${Math.random().toString(36).slice(2,6)}`;
   }
   function saveTemplateFromTimer(t){
+    if (t.style === "wheel") return;
     if (t.style === "pro" && !userCanUseProMode()) {
       alert("Pro Mode templates require Beta Tester or higher accounts.");
       return;
@@ -3119,6 +3137,17 @@
     const subanimation = $("#lettersSubanimationSettings");
     const color2Row = document.getElementById('color2Field');
     const styleVal = f.style ? f.style.value : 'bar';
+    const experimental = f.style.querySelector('option[value="wheel"]');
+    const wheelAllowed = canUseWheel() && !editingTemplate;
+    experimental.hidden = experimental.disabled = !wheelAllowed;
+    const wheelSelected = styleVal === "wheel";
+    $("#wheelEditor").hidden = !wheelSelected || !wheelAllowed;
+    if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
+      $("#wheelEditor").dataset.open = "true";
+      prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
+        $("#wheelEditorStatus").textContent = error.message;
+      });
+    } else if (!wheelSelected) delete $("#wheelEditor").dataset.open;
     const isPro = styleVal === 'pro';
     const isLetters = styleVal === 'letters' || isPro;
     const isColor = styleVal === 'color' || isPro || (isLetters && f.lettersSubanimation.value === 'color');
@@ -3140,6 +3169,9 @@
   }
 
   function openEditor(id=null, template=null, editTemplate=false){
+    delete $("#wheelEditor").dataset.open;
+    const wheelOption = f.style.querySelector('option[value="wheel"]');
+    wheelOption.hidden = wheelOption.disabled = !canUseWheel() || editTemplate;
     editorSourceTemplate = template || templates.find(item => item.id === timers.find(timer => timer.id === id)?.sourceTemplateId);
     editingTemplate = editTemplate;
     editor.classList.toggle("editing-template", editTemplate);
@@ -3422,7 +3454,7 @@
       }
     } catch (error) {
         console.error("Auth error:", error);
-        alert("An error occurred. Please try again.");
+        alert(error.message || "An error occurred. Please try again.");
     } finally {
         submitBtn.disabled = false;
         const currentModeIsSignUp = $("#authTitle").textContent === "Sign Up";
@@ -3430,61 +3462,34 @@
     }
   }
 
+  const passwordSave = $("#settingsPasswordSave");
+  if (passwordSave) passwordSave.addEventListener("click", async () => {
+    const current = $("#settingsCurrentPassword");
+    const next = $("#settingsNewPassword");
+    const confirmPassword = $("#settingsConfirmPassword");
+    const status = $("#settingsPasswordStatus");
+    if (!current.value || next.value.length < 8 || next.value.length > 1024 || next.value !== confirmPassword.value) {
+      status.textContent = "Enter your current password and matching new passwords (8–1024 characters).";
+      return;
+    }
+    passwordSave.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      await cloud.changePassword(current.value, next.value);
+      current.value = next.value = confirmPassword.value = "";
+      status.textContent = "Password changed. Other sessions have been signed out.";
+    } catch (error) { status.textContent = error.message; }
+    finally { passwordSave.disabled = false; }
+  });
+
   async function handleSignUp(email, password) {
-    const checkResponse = await fetch(`${RESTDB_URL}?q={"email":"${email}"}`, {
-        headers: { 'x-apikey': API_KEY }
-    });
-    if (!checkResponse.ok) throw new Error("Network error checking user.");
-    const existingUsers = await checkResponse.json();
-    if (existingUsers.length > 0) {
-        alert("An account with this email already exists. Please log in.");
-        return;
-    }
-
-    const initialSettings = sanitizePreferences(DEFAULT_PREFERENCES);
-    const newUser = {
-        email,
-        password,
-        Role: ROLE_STANDARD,
-        timers: [], // Use JSON type, send empty array
-        last_modified: new Date().toISOString(), // Use DateTime type, send ISO string
-        Settings: initialSettings,
-        preferences: initialSettings
-    };
-    
-    const createResponse = await fetch(RESTDB_URL, {
-        method: 'POST',
-        headers: { 'x-apikey': API_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify(newUser)
-    });
-
-    if (createResponse.ok) {
-        alert("Account created successfully! Please log in.");
-        closeAuthDialog();
-        openAuthDialog(false);
-    } else {
-        alert("Failed to create account. Server returned an error.");
-    }
+    await cloud.signup(email, password);
+    closeAuthDialog();
+    openAuthDialog(false);
   }
 
   async function handleLogin(email, password) {
-    const response = await fetch(`${RESTDB_URL}?q={"email":"${email}"}`, {
-        headers: { 'x-apikey': API_KEY, }
-    });
-    if (!response.ok) throw new Error("Network error fetching user.");
-    const users = await response.json();
-
-    if (users.length === 0) {
-        alert("Error: No account found with that email.");
-        return;
-    }
-
-    const user = users[0];
-    if (user.password !== password) {
-        alert("Error: Incorrect password.");
-        return;
-    }
-
+    const user = await cloud.login(email, password);
     verifiedTimerBoard = false;
     timerSyncEpoch++;
     currentUser = { id: user._id, email: user.email, role: extractRoleFromRecord(user) };
@@ -3498,13 +3503,13 @@
     renderPreferencesStatus();
     updateUIForLoginState();
     closeAuthDialog();
-
     await syncTimers();
     refreshSmartTimers();
   }
 
-  function handleLogout() {
+  async function handleLogout() {
     if (confirm("Are you sure you want to log out? Your timers will remain on this device but will no longer sync.")) {
+      try { await cloud.logout(); } catch {}
       closeSettingsDialog();
       if (currentUser?.id && localStorage.getItem(syncStorageKey("base", currentUser.id))) {
         const base = activeSyncBaseline(currentUser.id);
@@ -3548,13 +3553,9 @@
     const epoch = timerSyncEpoch;
     const stillSignedIn = () => account === currentUser?.id && epoch === timerSyncEpoch;
     const fetchAccount = async () => {
-      const response = await fetch(`${RESTDB_URL}/${account}`, {
-        cache: "no-store",
-        headers: { "x-apikey": API_KEY }
-      });
-      if (response.status === 404 && stillSignedIn()) cloudAccountMissing = true;
-      if (!response.ok) throw new Error("Could not fetch remote data.");
-      return response.json();
+      const remote = await cloud.account();
+      if (remote._id !== account) throw new Error("Account identity changed. Sign in again.");
+      return remote;
     };
     async function reconcile() {
       cloudAccountMissing = false;
@@ -3652,19 +3653,7 @@
     if (cloudAccountMissing) {
       throw new Error("account-not-found");
     }
-    const response = await fetch(`${RESTDB_URL}/${currentUser.id}`, {
-      method: 'PATCH',
-      headers: { 'x-apikey': API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(partialPayload)
-    });
-    if (response.status === 404) {
-      cloudAccountMissing = true;
-      throw new Error("account-not-found");
-    }
-    if (!response.ok) {
-      throw new Error(`Server responded with ${response.status}`);
-    }
-    return response;
+    return cloud.patch(partialPayload);
   }
 
   async function pushPreferencesToCloud() {
@@ -3685,6 +3674,7 @@
   // --- END: Authentication and Sync Functions ---
 
   async function saveEditorTemplate(update = false) {
+    if (f.style.value === "wheel") { $("#wheelEditorStatus").textContent = "Save Wheel as a timer."; return; }
     const existingTimer = timers.find(timer => timer.id === editId);
     const source = editingTemplate ? editorSourceTemplate : existingTimer || editorSourceTemplate;
     const triggers = await collectTrEntries(new Map((source?.triggers || []).map(trigger => [trigger.id, trigger])));
@@ -3793,6 +3783,28 @@
     $("#saveBtn").disabled = true;
     try {
     const existing = editId ? timers.find(x=>x.id===editId) : null;
+    if (f.style.value === "wheel") {
+      if (!canUseWheel() || !wheelEditor) return;
+      try {
+        const wheelId = existing?.id || uid("t_");
+        const wheel = await wheelEditor.save(existing, wheelId);
+        const record = {
+          ...existing, id: wheelId, name: f.name.value.trim() || "Wheel timer",
+          style: "wheel", mode: "datetime", start: wheel.startedAt, targetMs: wheel.cutoff,
+          total0: wheel.cutoff - wheel.startedAt, color: f.color.value, color2: f.color2.value,
+          units: f.units.value, fullscreenControls: readTimerFullscreenOverride(), pinned: existing?.pinned,
+          fullscreenPlacement: $("#fullscreenPlacement").value, fullscreenText: $("#fullscreenText").value,
+          awakeFullscreen: $("#timerAwakeFullscreen").value, awakeBoard: $("#timerAwakeBoard").checked,
+          wheel, triggers: [], loopConfig: null, completed: false, paused: false
+        };
+        const index = timers.findIndex(timer => timer.id === record.id);
+        if (index < 0) timers.push(record);
+        else timers[index] = record;
+        await updateAndSaveTimers();
+        editor.close();
+      } catch (error) { $("#wheelEditorStatus").textContent = error.message; }
+      return;
+    }
     if (shortTermCustomStartSelected()) ensureShortTermTarget();
     const loopReferenceMs = f.mode.value === "datetime"
       ? (f.when && f.when.value ? parseLocalDateTime(f.when.value) : existing?.targetMs ?? null)
@@ -4112,7 +4124,16 @@
 
     const big = makeBig(t);
 
-    if (splitStyle === "color"){
+    if (displayStyle === "wheel") {
+      for (const action of ["prestige", "tplsave"]) actions.querySelector(`[data-act="${action}"]`)?.remove();
+      if (canUseWheel()) {
+        if (wheelClient) wheelClient.attachWheel(card, () => openEditor(t.id));
+        else import("./wheel/client.mjs").then(client => {
+          wheelClient = client;
+          if (card.isConnected) client.attachWheel(card, () => openEditor(t.id));
+        }).catch(() => { subt.textContent = "Wheel could not be loaded."; });
+      } else subt.textContent = "Wheel requires Owner or Beta Tester access.";
+    } else if (splitStyle === "color"){
       const preview = createColorPreviewElement();
       card.appendChild(preview);
       card.appendChild(big);
@@ -4702,6 +4723,10 @@
       if (t.style === "pro") ensureProSplitState(t);
       const cards = cardsById.get(String(t.id));
       if (!cards?.length) return;
+      if (t.style === "wheel") {
+        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawSubanimation);
+        return;
+      }
       const template = t.units==="custom" ? resolveCustomFormatValue(t.format) : null;
       const newTxt = fmt(remainingForDisplay(t), t.units, t.ms==="on", template, t.name, t);
       const progress = visualProgress(t);

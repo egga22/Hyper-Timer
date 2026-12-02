@@ -310,3 +310,15 @@ button.pill{background:transparent; cursor:pointer}
 
 #timerApplyOpen[hidden]{display:none}#timerTemplateStaged{color:#c9d0ff}
 #smartDeadlineTools{padding:11px 13px;background:#181b2a;border:1px solid #32364c;border-radius:12px;gap:7px}
+
+#wheelEditor textarea { width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid #777; border-radius: 8px; padding: .5rem; }
+#wheelEditor details { margin-bottom: .75rem; }
+.wheel-display { width: 100%; min-width: 0; text-align: center; display: grid; gap: .5rem; justify-items: center; }
+.wheel-stack { display: grid; width: min(100%, 64rem); grid-template-columns: repeat(var(--wheel-columns, 3), minmax(0, 1fr)); gap: .4rem; }
+.wheel-stack svg { width: 100%; max-height: var(--wheel-height, 160px); overflow: visible; }
+.wheel-odds { font-size: clamp(1.15rem, 3.5vw, 2.5rem); font-weight: 800; }
+.wheel-progress { display: block; width: min(80%, 28rem); height: 30px; }
+.card:is(:fullscreen, .fullscreen-fallback)[data-display-style="wheel"] .wheel-display { box-sizing: border-box; padding: 52px 14px 14px; }
+.card:is(:fullscreen, .fullscreen-fallback)[data-display-style="wheel"] .wheel-stack { --wheel-height: min(38vh, calc(68vh / var(--wheel-rows, 1))); }
+
+.wheel-display [hidden], #wheelEditor[hidden] { display: none !important; }
