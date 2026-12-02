@@ -71,3 +71,19 @@ test('planned motion lands within its wedge and holds the reserved stack duratio
   assert.ok(((360 - (angle % 360)) % 360) > 360 * outcome.rareFraction);
   assert.equal(angleAt(plan.wheels[0], 2000), angle);
 });
+
+test('fixed scheduling sizes a stack using full reserved time and rejects animation overlap', async () => {
+  const { compileForecast } = await model;
+  const { planFixedSchedule } = await import('../wheel/schedule.mjs');
+  const forecast = compileForecast({
+    version: 1, start: new Date(start).toISOString(), intervals: [],
+    tailRatePerHour: .01
+  });
+  function* spins() {
+    yield start + hour;
+    yield start + 2 * hour;
+  }
+  assert.deepEqual(planFixedSchedule(forecast, spins, start, minimums, 1000, 'per-wheel'),
+    { count: 2, total: 2000 });
+  assert.throws(() => planFixedSchedule(forecast, spins, start, minimums, hour / 2, 'per-wheel'), /finish before/);
+});

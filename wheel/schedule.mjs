@@ -1,3 +1,5 @@
+import { stackBounds } from './model.mjs';
+
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
 
@@ -44,13 +46,30 @@ export function spinDuration(count, duration, mode) {
   return total;
 }
 
-export function* scheduledOdds(forecast, spinTimes, start, count, duration, mode) {
-  const total = spinDuration(count, duration, mode);
-  let previousStart = start;
-  let previousEnd = start;
-  for (const time of spinTimes) {
-    yield forecast.spinOdds(previousStart, previousEnd, time);
-    previousStart = time;
-    previousEnd = time + total;
+// spinTimes is a factory so a long schedule can be checked without retaining
+// every scheduled instant. Per-wheel duration changes the odds for later spins.
+export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode) {
+  const first = spinTimes().next();
+  if (first.done) throw new Error('Schedule at least one spin before the cutoff.');
+  const firstBounds = stackBounds(forecast.spinOdds(start, start, first.value), minimums);
+  const firstCount = firstBounds.single ? 1 : firstBounds.min;
+
+  for (let count = firstCount; count <= firstBounds.max; count++) {
+    const total = spinDuration(count, duration, mode);
+    let previousSpin = null;
+    let fits = true;
+    for (const time of spinTimes()) {
+      if (previousSpin !== null && previousSpin + total >= time) {
+        throw new Error('The full wheel sequence must finish before the next spin. Shorten the duration or allow more time between spins.');
+      }
+      const odds = previousSpin === null
+        ? forecast.spinOdds(start, start, time)
+        : forecast.spinOdds(previousSpin, previousSpin + total, time);
+      const bounds = stackBounds(odds, minimums);
+      if (count === 1 ? !bounds.single : count < bounds.min || count > bounds.max) fits = false;
+      previousSpin = time;
+    }
+    if (fits) return { count, total };
   }
+  throw new Error('These minimum wedges cannot use one wheel count for the whole schedule. Lower the minimums or adjust the forecast or spin schedule.');
 }
