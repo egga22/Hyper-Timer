@@ -503,7 +503,12 @@ export function updateWheels(cards, timer, user, paintProgress) {
         const remaining = Math.max(0, run.nextAt - now);
         const caption = 'Next spin in ' + countdownTime(remaining);
         if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
-        if (!view.progress.hidden) paintProgress(view.progress, timer, Math.max(1, run.nextAt - state.lastEnd), remaining, style);
+        if (!view.progress.hidden) {
+          // Keep the reserved time for forecast validation, but start the
+          // visible countdown when playback actually hands off.
+          const countdownStart = run.countdownStart ?? state.lastEnd;
+          paintProgress(view.progress, timer, Math.max(1, run.nextAt - countdownStart), remaining, style);
+        }
       }
     }
   }
@@ -515,6 +520,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
     const outcome = planOutcome(entry.odds, appearance.minimums, appearance.count, entry.confirmed, seeded(entry.seed));
     motion = planMotion(outcome, appearance.animation, run.angles, seeded(entry.seed));
     run.playing = true;
+    run.countdownStart = null;
     Promise.all(active.map(view => {
       view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
       view.shownAt = null;
@@ -523,6 +529,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
       if (results.some(Boolean)) {
         run.angles = motion.wheels.map(wheel => wheel.to % 360);
         state.queue.shift();
+        if (!state.queue.length && !entry.confirmed) run.countdownStart = Date.now();
         state.lastOdds = entry.odds;
         state.lastEntry = entry;
         saveRun(run);

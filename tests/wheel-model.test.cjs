@@ -55,14 +55,14 @@ test('weekly windows are half-open and reject overlaps', async () => {
   ]), /overlap/);
 });
 
-test('planned motion lands within its wedge and holds the reserved stack duration', async () => {
+test('red ends playback at its landing without moving later wheels', async () => {
   const { planOutcome } = await model;
   const { planMotion, angleAt } = await import('../wheel/animation.mjs');
   const outcome = planOutcome(odds(.0025), minimums, 2, false, () => .01);
   const plan = planMotion(outcome, {
     mode: 'per-wheel', duration: 1000, minDegrees: 30 * 360, maxDegrees: 31 * 360
   }, [225, 15], () => .5);
-  assert.equal(plan.duration, 2000);
+  assert.equal(plan.duration, 1000);
   assert.equal(plan.wheels[0].endAt, 1000);
   assert.equal(plan.wheels[1].from, plan.wheels[1].to);
   const angle = angleAt(plan.wheels[0], 1000);
@@ -86,4 +86,15 @@ test('fixed scheduling sizes a stack using full reserved time and rejects animat
   assert.deepEqual(planFixedSchedule(forecast, spins, start, minimums, 1000, 'per-wheel'),
     { count: 2, total: 2000 });
   assert.throws(() => planFixedSchedule(forecast, spins, start, minimums, hour / 2, 'per-wheel'), /finish before/);
+});
+
+test('yellow advances and playback ends on the next terminal landing in total-duration mode', async () => {
+  const { planOutcome } = await model;
+  const { planMotion } = await import('../wheel/animation.mjs');
+  const options = { mode: 'total', duration: 3000, minDegrees: 360, maxDegrees: 720 };
+  const miss = planOutcome(odds(.001), minimums, 3, false, () => .96);
+  assert.deepEqual(miss.wheels.map(wheel => wheel.landing), ['yellow', 'red', null]);
+  assert.equal(planMotion(miss, options).duration, 2000);
+  const match = planOutcome(odds(.001), minimums, 3, true);
+  assert.equal(planMotion(match, options).duration, 3000);
 });

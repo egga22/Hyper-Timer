@@ -13,8 +13,9 @@ export function planMotion(outcome, options, startingAngles = [], random = Math.
   }
   const rareDegrees = outcome.rareFraction * CIRCLE;
   const boundary = index => Math.floor(index * (total / count));
+  const terminal = outcome.wheels.findIndex(wheel => wheel.landing === outcome.result);
   return {
-    duration: total,
+    duration: terminal < 0 || terminal === count - 1 ? total : boundary(terminal + 1),
     wheels: outcome.wheels.map((wheel, index) => {
       const from = modCircle(startingAngles[index] ?? 0);
       const startAt = boundary(index);
