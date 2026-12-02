@@ -24,9 +24,9 @@ function rssAction(action, feed) {
   return (feed.sources || feed.rules || feed.ai ? 'rss/v2/' : 'rss/') + action;
 }
 
-async function wheelRequest(action, body) {
+async function wheelRequest(action, body, signal) {
   if (!window.HyperTimerCloud?.configured) throw new Error('The cloud service is unavailable.');
-  return window.HyperTimerCloud.wheel(action, body);
+  return window.HyperTimerCloud.wheel(action, body, signal);
 }
 
 async function connectGmail() {
@@ -657,6 +657,34 @@ function saveRun(run) {
   catch { run.error = 'Browser storage is full. Keep Hyper Timer open to retain this queue.'; }
 }
 
+async function coordinatedReveal(run, at) {
+  const request = { id: String(run.timerId), at };
+  const stopped = new AbortController();
+  const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]);
+  async function follow() {
+    while (!signal.aborted) {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (signal.aborted) break;
+      try {
+        const { reveal } = await wheelRequest('reveal', { ...request, readOnly: true }, signal);
+        if (reveal) return reveal;
+      } catch {
+        // The trigger request reports errors. A later poll can still pick up a result.
+      }
+    }
+    signal.throwIfAborted();
+  }
+  try {
+    return await Promise.race([
+      wheelRequest('reveal', { ...request, apiKey: run.config.rss?.ai ? rssKeys.get(run.user) : undefined }, signal)
+        .then(({ reveal }) => reveal),
+      follow()
+    ]);
+  } finally {
+    stopped.abort();
+  }
+}
+
 async function collectDue(run, now) {
   if ((needsWheelClock() && clockOffset === undefined) || run.pending || run.stored.terminal || run.retryAt > now ||
       now < Math.min(run.nextAt ?? Infinity, run.config.cutoff)) return;
@@ -667,10 +695,18 @@ async function collectDue(run, now) {
   try {
     const range = { since: config.startedAt, cutoff: config.cutoff };
     let earliest = run.stored.rssMatchAt ?? null;
-    if (config.rss && earliest === null) {
+    let revealAt = liveAt;
+    if (liveAt !== null) {
+      try {
+        ({ earliest, revealAt } = await coordinatedReveal(run, liveAt));
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+    }
+    if (revealAt === liveAt && config.rss && earliest === null) {
       ({ earliest } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range,
         apiKey: config.rss.ai ? rssKeys.get(run.user) : undefined }));
-    } else if (!config.rss) {
+    } else if (revealAt === liveAt && !config.rss) {
       ({ earliest } = await wheelRequest('matches', { label: config.label, ...range }));
     }
     if (run.config !== config) return;
@@ -684,7 +720,8 @@ async function collectDue(run, now) {
       const at = run.nextAt;
       const confirmed = earliest !== null && earliest <= at;
       const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, at);
-      queueSpin(run, at, odds, confirmed, at === liveAt && !document.hidden && !state.paused);
+      const live = at === liveAt && !document.hidden && !state.paused;
+      queueSpin(run, at, odds, confirmed, live, live ? revealAt : null);
       state.lastAt = at;
       state.lastEnd = at + config.total;
       run.nextAt = spinTimes(run.schedule, at).next().value;
@@ -718,12 +755,12 @@ function seeded(seed) {
   return () => seed ?? 0;
 }
 
-function queueSpin(run, at, odds, confirmed, live) {
+function queueSpin(run, at, odds, confirmed, live, revealAt = null) {
   const state = run.stored;
   const config = spinAppearance(run.config);
   const from = state.scheduledAngles;
   const { motion } = scheduledMotion(run.timerId, at, odds, config, confirmed, from);
-  state.queue.push({ at, odds, confirmed, config, from, live });
+  state.queue.push({ at, odds, confirmed, config, from, live, revealAt });
   state.scheduledAngles = restingAngles(motion);
 }
 
@@ -933,6 +970,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   const queued = state.queue.length;
   const status = run.error || (state.paused
     ? `Playback paused · ${queued} queued`
+    : state.queue[0]?.live && now < state.queue[0].revealAt ? 'Preparing spin…'
     : queued ? `Playing queue · ${queued} remaining`
     : state.terminal === 'expired' ? 'Expired' : '');
   for (const view of active) {
@@ -984,7 +1022,8 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   const appearance = entry.config;
   try {
     const { outcome, motion } = entryMotion(run, entry);
-    const liveAt = entry.live ? entry.at : null;
+    const liveAt = entry.live ? entry.revealAt ?? entry.at : null;
+    if (liveAt !== null && now < liveAt) return;
     run.playing = true;
     Promise.all(active.map(view => {
       view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));

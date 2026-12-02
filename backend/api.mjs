@@ -1,3 +1,4 @@
+import { addWheelReveal } from './wheel-reveal.mjs';
 import { addTimerMcp } from './timer-mcp.mjs';
 import { addWheelGmail } from './wheel-gmail.mjs';
 import { addWheelRss } from './wheel-rss.mjs';
@@ -134,6 +135,7 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     if (!rows.length) return c.json({ error: 'Wheel timer not found' }, 404);
     return c.json({ paused: body.paused });
   });
+  addWheelReveal(app, { pool, auth });
   addWheelRss(app, { auth });
   addWheelGmail(app, { pool, auth, origins });
   if (mcp) addTimerMcp(app, { pool, auth, ...mcp });
