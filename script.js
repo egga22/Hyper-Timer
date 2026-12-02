@@ -592,7 +592,7 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=14");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=15");
   function canUseWheel() {
     return !!currentUser && SHORT_TERM_SCHEDULE_ROLES.has(getCurrentRole().toLowerCase());
   }
@@ -4635,7 +4635,7 @@
           try {
             wheelClient ??= await loadWheelClient();
             if (currentUser?.id !== account) return;
-            wheelClient.toggleWheelPlayback(t, account);
+            await wheelClient.toggleWheelPlayback(t, account);
           } catch (error) { alert(error.message); }
           return;
         }
@@ -5410,7 +5410,12 @@
       hiddenWheelChecks = setInterval(() => {
         if (canUseWheel()) wheelClient?.collectWheelResults(timers, currentUser.id);
       }, 1000);
-    } else if (currentUser) syncTimers().then(() => refreshSmartTimers());
+    } else if (currentUser) {
+      if (canUseWheel() && timers.some(timer => timer.style === 'wheel' && timer.wheel)) {
+        wheelClient?.refreshWheelPlayback(currentUser.id);
+      }
+      syncTimers().then(() => refreshSmartTimers());
+    }
   });
   if (settingsDialog) settingsDialog.addEventListener('close', () => {
     if (settingsBtn) settingsBtn.setAttribute('aria-expanded', 'false');

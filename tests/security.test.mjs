@@ -72,3 +72,34 @@ test('static client has no direct database credentials or password comparison; p
   assert.match(html,/<details[^>]+id="settingsPasswordSection">/);
   assert.doesNotMatch(html,/<details[^>]+id="settingsPasswordSection"[^>]*\bopen/);
 });
+
+test('Wheel playback is scoped to the signed-in account and cannot be patched with board data', async () => {
+  const queries = [];
+  const pool = { query: async (sql, args) => {
+    queries.push({ sql, args });
+    if (sql.startsWith('SELECT ready')) return { rows: [{ ready: true }] };
+    if (sql.startsWith('SELECT role_original')) {
+      return { rows: [{ role_original: args[0] === 'a' ? 'Beta Tester' : 'Standard', playback: { wheel: true } }] };
+    }
+    return { rows: args[0] === 'a' && args[1] === 'wheel' ? [{ user_id: 'a' }] : [] };
+  } };
+  const auth = { api: { getSession: async ({ headers }) => {
+    const user = headers.get('Authorization')?.slice(7);
+    return user ? { user: { id: user } } : null;
+  } } };
+  const app = createApp({ pool, auth, origins: ['https://timer.example'] });
+  const url = '/api/wheel/playback';
+  assert.equal((await app.request(url)).status, 401);
+  assert.equal((await app.request(url, { headers: { Authorization: 'Bearer b' } })).status, 403);
+  assert.deepEqual(await (await app.request(url, { headers: { Authorization: 'Bearer a' } })).json(),
+    { playback: { wheel: true } });
+  const write = (id, paused) => app.request(url, {
+    method: 'POST', headers: { Authorization: 'Bearer a', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: 'b', id, paused })
+  });
+  assert.equal((await write('wheel', 'true')).status, 400);
+  assert.equal((await write('missing', true)).status, 404);
+  assert.deepEqual(await (await write('wheel', false)).json(), { paused: false });
+  assert.deepEqual(queries.at(-1).args, ['a', 'wheel', false]);
+  assert.throws(() => validatePatch({ wheelPlayback: { wheel: true } }));
+});

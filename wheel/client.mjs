@@ -570,14 +570,19 @@ function getRun(timer, user) {
     }
   }
   const stored = run.stored;
+  const playback = playbackAccount(user).playback;
+  const paused = playback ? Object.hasOwn(playback, timer.id) && playback[timer.id] === true : stored?.paused === true;
   if (stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
       stored?.rssUrl !== config.rss?.url || stored?.rssTitle !== config.rss?.title) {
-    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused: stored?.paused === true,
+    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused,
       lastAt: config.lastAt, lastEnd: config.lastEnd,
       rssUrl: config.rss?.url, rssTitle: config.rss?.title };
-  } else if (stored?.terminal === 'expired' && config.cutoff > stored.cutoff) {
-    delete stored.terminal;
-    delete stored.finalQueued;
+  } else {
+    if (!playbackAccount(user).writes.has(String(timer.id))) applyPause(run, paused);
+    if (stored.terminal === 'expired' && config.cutoff > stored.cutoff) {
+      delete stored.terminal;
+      delete stored.finalQueued;
+    }
   }
   run.config = config;
   run.forecast = compileForecast(config.model);
@@ -734,17 +739,73 @@ export function attachWheel(card, onContinue) {
   views.set(card, { stack, odds, countdown, progress, status, speed, continuation });
 }
 
-export function toggleWheelPlayback(timer, user) {
-  const run = getRun(timer, user);
-  run.stored.paused = !run.stored.paused;
-  if (run.stored.paused && run.stored.queue[0]) run.stored.queue[0].live = false;
+const playbackAccounts = new Map();
+
+function playbackAccount(user) {
+  if (!playbackAccounts.has(user)) {
+    playbackAccounts.set(user, { nextCheck: 0, reading: false, generation: 0, writes: new Set() });
+  }
+  return playbackAccounts.get(user);
+}
+
+function applyPause(run, paused) {
+  if (run.stored.paused === paused) return;
+  run.stored.paused = paused;
+  if (paused && run.stored.queue[0]) run.stored.queue[0].live = false;
   saveRun(run);
+}
+
+function syncPlayback(user) {
+  const account = playbackAccount(user);
+  const now = performance.now();
+  if (account.reading || account.writes.size || account.nextCheck > now || !navigator.onLine) return;
+  const generation = account.generation;
+  account.reading = true;
+  account.nextCheck = now + 1000;
+  window.HyperTimerCloud.wheelPlayback().then(({ playback }) => {
+    if (generation === account.generation) {
+      account.playback = playback;
+      for (const run of runs.values()) {
+        if (run.user === user) applyPause(run, Object.hasOwn(playback, run.timerId) && playback[run.timerId] === true);
+      }
+    }
+  }).catch(() => {}).finally(() => { account.reading = false; });
+}
+
+export function refreshWheelPlayback(user) {
+  playbackAccount(user).nextCheck = 0;
+  syncPlayback(user);
+}
+
+export async function toggleWheelPlayback(timer, user) {
+  const run = getRun(timer, user);
+  const account = playbackAccount(user);
+  const id = String(run.timerId);
+  if (account.writes.has(id)) return;
+  const paused = !run.stored.paused;
+  account.generation++;
+  account.writes.add(id);
+  applyPause(run, paused);
+  try {
+    await window.HyperTimerCloud.wheelPlayback({ id, paused });
+    if (account.playback) {
+      if (paused) account.playback[id] = true;
+      else delete account.playback[id];
+    }
+  } catch (error) {
+    applyPause(run, !paused);
+    throw error;
+  } finally {
+    account.writes.delete(id);
+    refreshWheelPlayback(user);
+  }
 }
 
 export function collectWheelResults(timers, user) {
   const now = wheelNow();
   for (const timer of timers) {
     if (timer.style !== 'wheel' || !timer.wheel) continue;
+    syncPlayback(user);
     try { void collectDue(getRun(timer, user), now); }
     catch { /* The visible Wheel view reports invalid timer settings. */ }
   }
@@ -752,6 +813,7 @@ export function collectWheelResults(timers, user) {
 
 export function updateWheels(cards, timer, user, paintProgress) {
   if (!timer.wheel) return;
+  syncPlayback(user);
   let run;
   try {
     run = getRun(timer, user);
@@ -822,7 +884,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
       }
     }
   }
-  if (run.playing || state.paused || document.hidden || !active.length || !queued) return;
+  if ((playbackAccount(user).reading && !playbackAccount(user).playback) || run.playing || state.paused || document.hidden || !active.length || !queued) return;
   const entry = state.queue[0];
   const appearance = entry.config;
   try {

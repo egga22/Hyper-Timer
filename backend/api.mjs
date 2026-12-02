@@ -109,6 +109,29 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     if (!rows[0]) return c.json({ error: 'Cloud data changed. Sync before saving again.' }, 409);
     return c.json(accountResponse(rows[0]));
   });
+  app.on(['GET', 'POST'], '/api/wheel/playback', async c => {
+    const session = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return c.json({ error: 'Please log in' }, 401);
+    const userId = session.user.id;
+    const { rows: accounts } = await pool.query(
+      "SELECT role_original, payload->'wheelPlayback' AS playback FROM timer_accounts WHERE user_id = $1", [userId]);
+    if (!isWheelRole(accounts[0]?.role_original)) return c.json({ error: 'Wheel access required' }, 403);
+    if (c.req.method === 'GET') return c.json({ playback: accounts[0].playback ?? {} });
+
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.id !== 'string' || !body.id || body.id.length > 128 || typeof body.paused !== 'boolean') {
+      return c.json({ error: 'Invalid Wheel playback state' }, 400);
+    }
+    // Update only playback state so concurrent timer edits retain their normal revision checks.
+    const { rows } = await pool.query(`UPDATE timer_accounts
+      SET payload = jsonb_set(payload, '{wheelPlayback}',
+        CASE WHEN $3::boolean THEN coalesce(payload->'wheelPlayback', '{}') || jsonb_build_object($2::text, true)
+          ELSE coalesce(payload->'wheelPlayback', '{}') - $2::text END)
+      WHERE user_id = $1 AND (payload->'timers') @> jsonb_build_array(jsonb_build_object('id', $2::text, 'style', 'wheel'))
+      RETURNING user_id`, [userId, body.id, body.paused]);
+    if (!rows.length) return c.json({ error: 'Wheel timer not found' }, 404);
+    return c.json({ paused: body.paused });
+  });
   addWheelRss(app, { pool, auth });
   addWheelGmail(app, { pool, auth, origins });
   if (mcp) addTimerMcp(app, { pool, auth, ...mcp });
