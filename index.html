@@ -179,6 +179,21 @@
           <select id="f_ms"><option value="off">Off</option><option value="on">On</option></select>
         </div>
       </details>
+      <details id="lettersSubanimationSettings" class="invisible">
+        <summary>Letters subanimation</summary>
+        <div class="field">
+          <label for="f_lettersSubanimation">Progress between letters</label>
+          <select id="f_lettersSubanimation">
+            <option value="bar">Bar</option>
+            <option value="ring">Ring</option>
+            <option value="pie">Pie</option>
+            <option value="multibar">Multi Bar</option>
+            <option value="color">Color</option>
+            <option value="none">No animation</option>
+          </select>
+        </div>
+        <div class="note">Shown when the rightmost letter takes more than one second to update.</div>
+      </details>
       <details open>
         <summary>Triggers (Sound & TTS)</summary>
         <div id="trList" class="field" style="gap:10px"></div>

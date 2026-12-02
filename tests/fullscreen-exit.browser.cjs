@@ -75,6 +75,25 @@ const expose = `window.fullscreenTest = {
         assert.equal(frame.y, frames[0].y, 'letters do not shift baseline between frames');
       }
     }
+    const subanimationDrawCounts = await page.evaluate(() => {
+      const wrap = document.createElement('div');
+      const canvas = wrap.appendChild(document.createElement('canvas'));
+      const context = canvas.getContext('2d');
+      let bars = 0;
+      let canvasComposites = 0;
+      context.fillRect = () => bars++;
+      context.drawImage = () => canvasComposites++;
+      return [[1000, 'ring'], [1001, 'ring'], [1001, 'none'], [1001, undefined]].map(([frameMs, style]) => {
+        const total = 25 * frameMs;
+        bars = canvasComposites = 0;
+        fullscreenTest.drawLetters(canvas, {
+          total0: total, paused: true, leftWhenPaused: total - 500,
+          letters_n: 1, lettersSubanimation: style, color: '#6c7bff'
+        });
+        return [bars, canvasComposites];
+      });
+    });
+    assert.deepEqual(subanimationDrawCounts, [[0, 0], [0, 1], [0, 0], [2, 0]]);
     const base = { name: 'Layout regression', mode: 'duration', duration: 3600000,
       total0: 3600000, start: Date.now() - 900000, color: '#6c7bff', color2: '#ff0000',
       units: 'hms', tick: 16, ms: 'off', triggers: [], loopConfig: { enabled: false } };
