@@ -1,6 +1,6 @@
 # Hyper-Timer for agents
 
-Owner and Beta Tester accounts can connect agents to their cloud timer board. In Hyper-Timer, open **Settings → Agent connections** and create a key for each client. Choose **View timers** for a read-only client or **View, create, and update timers** for a client that will make changes. Copy the key when it appears. Keys expire after 90 days and can be revoked from the same section.
+Any signed-in Hyper-Timer account can connect an agent to its own cloud timer board. In Hyper-Timer, open **Settings → Agent connections** and create a key for each client. Choose **View timers** for a read-only client or **View, create, and update timers** for a client that will make changes. Copy the key when it appears. Keys expire after 90 days and can be revoked from the same section.
 
 Use the MCP server URL shown in Settings. Choose Streamable HTTP in the client and supply the key as an `Authorization: Bearer` credential through its secret settings. Treat the key like a password.
 
@@ -12,9 +12,11 @@ Use the MCP server URL shown in Settings. Choose Streamable HTTP in the client a
 | `update_timer` | Updates name, color, and pinning. Simple duration and deadline timers also support timing updates that preserve their start. |
 | `update_wheel_forecast` | Updates the future rates of an existing Wheel timer while keeping its schedule, fixed wheel stack, and confirmation rules. |
 
-Provide dates with `Z` or an explicit UTC offset. Updates require the revision from a recent read. If the board has changed, read the timer again and reconsider the update against the current values before retrying. Open Hyper-Timer boards for eligible accounts check for cloud changes about every 30 seconds while online. You can also use **Sync Now**.
+Provide dates with `Z` or an explicit UTC offset. Updates require the revision from a recent read. If the board has changed, read the timer again and reconsider the update against the current values before retrying. Open cloud-synced Hyper-Timer boards check for cloud changes about every 30 seconds while online. You can also use **Sync Now**.
 
 ## Updating a Wheel forecast from new evidence
+
+Wheel tools are available to Owner and Beta Tester accounts.
 
 1. Set up the Wheel timer and its Gmail or RSS confirmation source in Hyper-Timer.
 2. Give an agent the timer ID and the evidence it should use. It can read the existing model, revise the estimated conditional arrival rates using the [Wheel forecast format](wheel-forecast.md), and call `update_wheel_forecast` with the new model and current revision.

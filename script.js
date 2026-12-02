@@ -3519,7 +3519,7 @@
     }
     const agentSection = $("#settingsAgentSection");
     if (agentSection) {
-      agentSection.hidden = !currentUser?.agentConnections || !canUseWheel();
+      agentSection.hidden = !currentUser?.agentConnections;
       if (agentSection.hidden) {
         agentSection.open = false;
         clearAgentKey();

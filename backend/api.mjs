@@ -25,11 +25,10 @@ export function safeAccount(row) {
     timers: row.payload.timers ?? [], Settings: row.payload.Settings ?? row.payload.settings ?? row.payload.preferences,
     preferences: row.payload.preferences, last_modified: row.payload.last_modified, revision: String(row.revision) };
 }
-export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = null }) {
+export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = null, openaiAppsChallenge }) {
   const app = new Hono();
   const mcpOrigin = mcp?.oauth ? new URL(mcp.apiUrl).origin : null;
-  const accountResponse = row => mcp && isWheelRole(row.role_original)
-    ? { ...safeAccount(row), agentConnections: true } : safeAccount(row);
+  const accountResponse = row => mcp ? { ...safeAccount(row), agentConnections: true } : safeAccount(row);
   app.use('*', async (c, next) => {
     const origin = c.req.header('origin');
     const consent = c.req.path === '/mcp/oauth/authorize' && origin === mcpOrigin;
@@ -42,6 +41,9 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     exposeHeaders: ['set-auth-token', 'X-Two-Factor-Challenge'], allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
   app.use('*', bodyLimit({ maxSize: 20 * 1024 * 1024, onError: c => c.json({ error: 'Account payload too large' }, 413) }));
   app.get('/health', c => c.json({ ok: true, now: Date.now() }));
+  app.get('/.well-known/openai-apps-challenge', c =>
+    typeof openaiAppsChallenge === 'string' && openaiAppsChallenge.length && !/[\r\n]/.test(openaiAppsChallenge)
+      ? c.text(openaiAppsChallenge) : c.notFound());
   app.use('*', async (c, next) => {
     if (c.req.path === '/health') return next();
     const { rows } = await pool.query('SELECT ready FROM migration_state WHERE id = true');

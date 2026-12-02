@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
-import { isWheelRole } from './wheel-gmail.mjs';
 
 const READ = 'timers:read';
 export const WRITE = 'timers:write';
@@ -12,8 +11,8 @@ export function addTimerMcpKeys(app, { pool, auth, mcpUrl }) {
   const manageKeys = async (c, next) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!session) return c.json({ error: 'Please log in.' }, 401);
-    const { rows } = await pool.query('SELECT role_original FROM timer_accounts WHERE user_id = $1', [session.user.id]);
-    if (!isWheelRole(rows[0]?.role_original)) return c.json({ error: 'Agent connections require Owner or Beta Tester access.' }, 403);
+    const { rows } = await pool.query('SELECT 1 FROM timer_accounts WHERE user_id = $1', [session.user.id]);
+    if (!rows[0]) return c.json({ error: 'Open your Hyper-Timer board before adding a connection.' }, 404);
     c.set('mcpKeyOwner', session.user.id);
     await next();
   };
@@ -43,10 +42,10 @@ export function addTimerMcpKeys(app, { pool, auth, mcpUrl }) {
   return async (key, { hashed = false } = {}) => {
     if (typeof key !== 'string' || !(hashed ? /^[a-f0-9]{64}$/ : keyPattern).test(key)) return null;
     const keyHash = hashed ? key : hash(key);
-    const { rows } = await pool.query(`SELECT k.user_id AS "userId", k.scope, a.role_original
-      FROM timer_mcp_keys k JOIN timer_accounts a ON k.user_id = a.user_id
-      WHERE k.key_hash = $1 AND k.expires_at > now()`, [keyHash]);
-    if (!isWheelRole(rows[0]?.role_original)) return null;
+    const { rows } = await pool.query(`SELECT user_id AS "userId", scope
+      FROM timer_mcp_keys
+      WHERE key_hash = $1 AND expires_at > now()`, [keyHash]);
+    if (!rows[0]) return null;
     return { userId: rows[0].userId, scope: rows[0].scope, keyHash };
   };
 }

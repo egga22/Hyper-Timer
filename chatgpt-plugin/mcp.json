@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "hyper-timer": {
+      "type": "streamable-http",
+      "url": "https://br-square-lake-befybru9-hypertimer.compute.c-9.us-east-2.aws.neon.tech/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": {
+              "mode": "provided",
+              "clientId": "hyper-timer-chatgpt",
+              "tokenEndpointAuthMethod": "client_secret_basic"
+            },
+            "baseScopes": [
+              "timers:read",
+              "offline_access"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

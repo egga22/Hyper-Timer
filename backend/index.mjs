@@ -15,7 +15,7 @@ const mcp = MCP_ENABLED !== 'false' ? {
   } : null
 } : null;
 export default createApp({
-  pool, auth, mcp,
+  pool, auth, mcp, openaiAppsChallenge: process.env.OPENAI_APPS_CHALLENGE,
   origins: process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()),
   signupsEnabled: process.env.SIGNUPS_ENABLED === 'true'
 });
