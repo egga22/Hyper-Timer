@@ -16,6 +16,10 @@ const assert = require('node:assert/strict');
     await page.addInitScript(() => {
       localStorage.setItem('hyperTimer_secure_session_v1', 'test-session');
       localStorage.setItem('hyperTimer_v6_user', JSON.stringify({ id: 'owner', role: 'Owner', email: 'owner@example.test' }));
+      window.readWheelRun = () => {
+        const key = Object.keys(localStorage).find(key => key.startsWith('hyperTimer_wheel_owner_'));
+        return JSON.parse(localStorage.getItem(key));
+      };
     });
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
@@ -38,7 +42,7 @@ const assert = require('node:assert/strict');
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
           matcherCalls.push(body);
-          return route.fulfill({ json: { earliest: body.since + 1 }, headers });
+          return route.fulfill({ json: { earliest: timers[0].wheel.nextAt + 1 }, headers });
         }
       }
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -65,7 +69,7 @@ const assert = require('node:assert/strict');
     }));
     await page.locator('#wheelDuration').evaluate(input => {
       input.closest('details').open = true;
-      input.value = '0.1';
+      input.value = '1';
     });
     await page.locator('#wheelValidate').click();
     await page.waitForFunction(() => document.querySelector('#wheelEditorStatus').textContent.includes('First spin'));
@@ -76,7 +80,34 @@ const assert = require('node:assert/strict');
     const bar = page.locator('.card[data-display-style="wheel"] .wheel-progress');
     assert.equal((await bar.boundingBox()).height, 16);
     assert.ok(await bar.evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0));
-    await page.waitForFunction(() => !!document.querySelector('.card[data-display-style=wheel] .wheel-stack g[transform]'));
+    const pause = page.getByRole('button', { name: 'Pause Wheel playback', exact: true });
+    const resume = page.getByRole('button', { name: 'Resume Wheel playback', exact: true });
+    const dial = page.locator('.card[data-display-style=wheel] .wheel-stack g[transform]');
+    await pause.click();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true });
+      window.requestAnimationFrame = () => 0;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(() => window.readWheelRun()?.queue.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.readWheelRun().queue.map(entry => entry.confirmed)), [false, true]);
+    assert.equal(await dial.count(), 0);
+
+    await page.reload();
+    await resume.waitFor();
+    assert.equal(await dial.count(), 0);
+    await resume.click();
+    await dial.waitFor();
+    await pause.click();
+    await resume.waitFor();
+    const frozen = await dial.getAttribute('transform');
+    await page.waitForTimeout(1100);
+    assert.equal(await dial.getAttribute('transform'), frozen);
+    assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
+
+    await resume.click();
+    await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === false);
+    await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
     assert.equal(timers[0].wheel.count, 1);
@@ -87,6 +118,6 @@ const assert = require('node:assert/strict');
     await page.locator('#addBtn').click();
     assert.equal(await page.locator('#f_style option[value="wheel"]').isDisabled(), true);
     assert.deepEqual(errors, []);
-    console.log('PASS Wheel picker, role gating, Gmail label selection, save and spin with a mocked Gmail service.');
+    console.log('PASS Wheel editor, countdown, background queue, pause, chronological replay and role gating with mocked Gmail.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

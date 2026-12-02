@@ -4067,7 +4067,9 @@
 
     const actions = document.createElement("div");
     actions.className = "actions";
-    const pauseBtn = (t.mode==="datetime" || t.mode==="smart") ? "" : `<button class="action-btn" data-act="pause" title="${t.paused?'Resume':'Pause'}">⏯︎</button>`;
+    const pauseBtn = t.style === "wheel"
+      ? (canUseWheel() ? `<button class="action-btn" data-act="pause" title="Pause Wheel playback">⏸</button>` : "")
+      : (t.mode === "datetime" || t.mode === "smart" ? "" : `<button class="action-btn" data-act="pause" title="${t.paused?'Resume':'Pause'}">⏯︎</button>`);
     const fullscreenBtn = `<button class="action-btn" data-act="fullscreen" title="Fullscreen">⛶</button>`;
     actions.innerHTML = `${pauseBtn}${fullscreenBtn}<button class="action-btn" data-act="pin" title="${t.pinned ? "Unpin timer" : "Pin timer"}" aria-label="Pin timer" aria-pressed="${t.pinned === true}"><span class="timer-pin" aria-hidden="true"></span></button><button class="action-btn" data-act="duplicate" title="Duplicate timer" aria-label="Duplicate timer">⧉</button><button class="action-btn" data-act="prestige" title="Prestige">★</button><button class="action-btn" data-act="tplsave" title="Save template">⇪</button><button class="action-btn" data-act="edit" title="Edit">✎</button><button class="action-btn" data-act="delete" title="Delete">🗑</button>`;
     const fullscreenControls = effectiveFullscreenControls(t);
@@ -4206,6 +4208,16 @@
         t.pinned = t.pinned !== true;
         await updateAndSaveTimers();
       } else if (act==="pause"){
+        if (t.style === "wheel") {
+          if (!canUseWheel()) return;
+          const account = currentUser.id;
+          try {
+            wheelClient ??= await import("./wheel/client.mjs");
+            if (currentUser?.id !== account) return;
+            wheelClient.toggleWheelPlayback(t, account);
+          } catch (error) { alert(error.message); }
+          return;
+        }
         const remNow = remainingMs(t);
         t.paused = !t.paused;
         if (t.paused){ t.pausedAt = Date.now(); t.leftWhenPaused = remNow; }
@@ -4974,8 +4986,15 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
   window.addEventListener("online", () => syncTimers().then(() => refreshSmartTimers()));
+  let hiddenWheelChecks;
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && currentUser) syncTimers().then(() => refreshSmartTimers());
+    clearInterval(hiddenWheelChecks);
+    if (document.hidden) {
+      // Browser animation frames stop in background tabs. Keep collecting Wheel results separately.
+      hiddenWheelChecks = setInterval(() => {
+        if (canUseWheel()) wheelClient?.collectWheelResults(timers, currentUser.id);
+      }, 1000);
+    } else if (currentUser) syncTimers().then(() => refreshSmartTimers());
   });
   if (settingsDialog) settingsDialog.addEventListener('close', () => {
     if (settingsBtn) settingsBtn.setAttribute('aria-expanded', 'false');

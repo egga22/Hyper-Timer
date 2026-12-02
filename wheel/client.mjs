@@ -105,7 +105,7 @@ function makeStack(stack, outcome, colors) {
 }
 
 const replaying = new WeakMap();
-function animate(stack, outcome, colors, motion, speed = 1) {
+function animate(stack, outcome, colors, motion, speed = 1, isPaused = () => false) {
   makeStack(stack, outcome, colors);
   const previous = replaying.get(stack);
   if (previous) previous.cancelled = true;
@@ -113,18 +113,26 @@ function animate(stack, outcome, colors, motion, speed = 1) {
   replaying.set(stack, playback);
   const dials = [...stack.children].map(icon => icon.firstElementChild);
   dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${motion.wheels[i].from})`));
-  let begin;
+  let previousFrame;
+  let elapsed = 0;
+  const resetFrameClock = () => { previousFrame = undefined; };
+  document.addEventListener('visibilitychange', resetFrameClock);
   return new Promise(resolve => {
     function frame(now) {
       if (playback.cancelled || !stack.isConnected) return resolve(false);
-      begin ??= now;
-      const elapsed = (now - begin) * speed;
+      if (isPaused()) {
+        previousFrame = undefined;
+        requestAnimationFrame(frame);
+        return;
+      }
+      elapsed += (now - (previousFrame ?? now)) * speed;
+      previousFrame = now;
       dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${angleAt(motion.wheels[i], elapsed)})`));
       if (elapsed < motion.duration) requestAnimationFrame(frame);
       else resolve(true);
     }
     requestAnimationFrame(frame);
-  });
+  }).finally(() => document.removeEventListener('visibilitychange', resetFrameClock));
 }
 
 function profileKey() {
@@ -348,7 +356,7 @@ function getRun(timer, user) {
   }
   const stored = run.stored;
   if (stored?.startedAt !== config.startedAt || stored?.label !== config.label) {
-    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], lastAt: config.lastAt, lastEnd: config.lastEnd };
+    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused: stored?.paused === true, lastAt: config.lastAt, lastEnd: config.lastEnd };
   } else if (stored?.terminal === 'expired' && config.cutoff > stored.cutoff) {
     delete stored.terminal;
     delete stored.finalQueued;
@@ -458,6 +466,21 @@ export function attachWheel(card, onContinue) {
   views.set(card, { stack, odds, countdown, progress, status, speed, continuation });
 }
 
+export function toggleWheelPlayback(timer, user) {
+  const run = getRun(timer, user);
+  run.stored.paused = !run.stored.paused;
+  saveRun(run);
+}
+
+export function collectWheelResults(timers, user) {
+  const now = Date.now();
+  for (const timer of timers) {
+    if (timer.style !== 'wheel' || !timer.wheel) continue;
+    try { void collectDue(getRun(timer, user), now); }
+    catch { /* The visible Wheel view reports invalid timer settings. */ }
+  }
+}
+
 export function updateWheels(cards, timer, user, paintProgress) {
   if (!timer.wheel) return;
   let run;
@@ -472,10 +495,23 @@ export function updateWheels(cards, timer, user, paintProgress) {
   }
   const now = Date.now();
   const state = run.stored;
-  if (!document.hidden && state.queue.length < 128) void collectDue(run, now);
+  void collectDue(run, now);
   const active = cards.map(card => views.get(card)).filter(Boolean);
+  for (const card of cards) {
+    const button = card.querySelector('[data-act="pause"]');
+    if (!button) continue;
+    const label = state.paused ? 'Resume Wheel playback' : 'Pause Wheel playback';
+    if (button.title !== label) {
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      button.textContent = state.paused ? '▶' : '⏸';
+    }
+  }
   for (const view of active) {
-    view.status.textContent = run.error || (state.terminal === 'expired' && !state.queue.length ? 'Expired' : '');
+    const status = run.error || (state.paused
+      ? `Playback paused · ${state.queue.length} queued`
+      : state.terminal === 'expired' && !state.queue.length ? 'Expired' : '');
+    if (view.status.textContent !== status) view.status.textContent = status;
     view.speed.hidden = state.queue.length < 2;
     view.continuation.hidden = state.terminal !== 'expired' || !!state.queue.length;
     const waiting = !!run.nextAt && !state.queue.length && !run.error && !state.terminal;
@@ -514,7 +550,7 @@ export function updateWheels(cards, timer, user, paintProgress) {
       }
     }
   }
-  if (run.playing || document.hidden || !active.length || !state.queue.length) return;
+  if (run.playing || state.paused || document.hidden || !active.length || !state.queue.length) return;
   const entry = state.queue[0];
   const appearance = entry.config;
   let motion;
@@ -526,9 +562,9 @@ export function updateWheels(cards, timer, user, paintProgress) {
     Promise.all(active.map(view => {
       view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
       view.shownAt = null;
-      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value);
+      return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused || document.hidden);
     })).then(results => {
-      if (results.some(Boolean)) {
+      if (run.stored === state && results.some(Boolean)) {
         run.angles = motion.wheels.map(wheel => wheel.to % 360);
         state.queue.shift();
         if (!state.queue.length && !entry.confirmed) run.countdownStart = Date.now();
