@@ -112,12 +112,14 @@ function animate(stack, outcome, colors, motion, speed = 1) {
   const playback = { cancelled: false };
   replaying.set(stack, playback);
   const dials = [...stack.children].map(icon => icon.firstElementChild);
-  const begin = performance.now();
+  dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${motion.wheels[i].from})`));
+  let begin;
   return new Promise(resolve => {
     function frame(now) {
       if (playback.cancelled || !stack.isConnected) return resolve(false);
+      begin ??= now;
       const elapsed = (now - begin) * speed;
-      dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${angleAt(motion.wheels[i], elapsed) % 360})`));
+      dials.forEach((dial, i) => dial.setAttribute('transform', `rotate(${angleAt(motion.wheels[i], elapsed)})`));
       if (elapsed < motion.duration) requestAnimationFrame(frame);
       else resolve(true);
     }

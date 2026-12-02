@@ -98,3 +98,23 @@ test('yellow advances and playback ends on the next terminal landing in total-du
   const match = planOutcome(odds(.001), minimums, 3, true);
   assert.equal(planMotion(match, options).duration, 3000);
 });
+
+test('rotation accepts 1–360 and preserves exact full-turn limits for either landing', async () => {
+  const { planOutcome } = await model;
+  const { planMotion, angleAt } = await import('../wheel/animation.mjs');
+  const base = { mode: 'per-wheel', duration: 1000 };
+  for (const confirmed of [true, false]) {
+    const outcome = planOutcome(odds(.25), minimums, 1, confirmed);
+    for (const [minDegrees, maxDegrees] of [[1, 360], [360, 360], [360, 400], [720, 725]]) {
+      for (const start of [0, 80, 180, 359]) {
+        const wheel = planMotion(outcome, { ...base, minDegrees, maxDegrees }, [start], () => .5).wheels[0];
+        const travel = angleAt(wheel, 1000) - angleAt(wheel, 0);
+        assert.ok(travel >= minDegrees - 1e-10 && travel <= maxDegrees + 1e-10);
+        const atPointer = ((-wheel.to % 360) + 360) % 360;
+        assert.equal(atPointer < 90, confirmed);
+      }
+    }
+    assert.throws(() => planMotion(outcome, { ...base, minDegrees: 1, maxDegrees: 359 }), /360/);
+    assert.throws(() => planMotion(outcome, { ...base, minDegrees: 400, maxDegrees: 360 }), /minimum/);
+  }
+});
