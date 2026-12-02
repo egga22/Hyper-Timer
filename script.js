@@ -511,7 +511,7 @@
   const TPL = "hyperTimer_templates_v1";
   const PRO_SPLIT_STYLES = ["multibar", "letters", "color"];
   const PRO_SPLIT_LABELS = {
-    multibar: "Multi Bar",
+    multibar: "Stack",
     letters: "Letters",
     color: "Color"
   };
@@ -3057,7 +3057,7 @@
       return;
     }
     if (t.style === "pro") ensureProSplitState(t);
-    const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, percentDigits:t.percentDigits, format: resolveFormatForUnits(t.units, t.format),
+    const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, stack:t.stack, percentDigits:t.percentDigits, format: resolveFormatForUnits(t.units, t.format),
       awakeFullscreen:t.awakeFullscreen, awakeBoard:t.awakeBoard, fullscreenPlacement:t.fullscreenPlacement,
       fullscreenText:t.fullscreenText, fullscreenControls:t.fullscreenControls,
       ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n, lettersSubanimation: normalizeSubanimation(t.lettersSubanimation),
@@ -3239,8 +3239,10 @@
     const wheelSelected = styleVal === "wheel";
     $("#wheelEditor").hidden = $("#wheelVisuals").hidden = !wheelSelected || !wheelAllowed;
     $("#timerTriggers").hidden = $("#timerCompletion").hidden = wheelSelected;
+    $("#timerStackOptions").hidden = styleVal !== "multibar";
+    timerStackEditor.refresh();
     const applicable = {
-      f_mb_bars: ["multibar", "pro"], f_mb_ticks: ["multibar", "pro"],
+      f_mb_bars: ["pro"], f_mb_ticks: ["pro"],
       f_ring_thickness: ["ring"], f_ease: ["bar", "ring", "pie", "color", "pro"],
       f_tick: KNOWN_ANIMATION_STYLES, f_ms: KNOWN_ANIMATION_STYLES,
       f_color: KNOWN_ANIMATION_STYLES, f_units: KNOWN_ANIMATION_STYLES
@@ -3270,12 +3272,131 @@
 
   f.lettersSubanimation.addEventListener("change", updateStyleUI);
 
-  function createSubanimationEditor(container, picker, allowLetters = false) {
+  const STACK_DEPTH_LIMIT = 5;
+  const STACK_ITEM_LIMIT = 12;
+  let animationEditorId = 0;
+
+  function createStackEditor(container, picker, depth) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Stack settings";
+    const editorId = `stack-${++animationEditorId}`;
+    function field(name, title, input) {
+      const label = document.createElement("label");
+      input.id = `${editorId}-${name}`;
+      label.htmlFor = input.id;
+      label.textContent = title;
+      const row = document.createElement("div");
+      row.className = "field";
+      row.append(label, input);
+      details.append(row);
+      return input;
+    }
+    details.append(summary);
+    const layout = field("layout", "Layout", document.createElement("select"));
+    layout.append(new Option("Vertical", "vertical"), new Option("Horizontal", "horizontal"),
+      new Option("Grid", "grid"), new Option("Original segmented bars", "legacy"));
+    const count = field("count", "Animation count", document.createElement("input"));
+    count.type = "number";
+    count.min = 1;
+    count.max = STACK_ITEM_LIMIT;
+    const columns = field("columns", "Grid columns", document.createElement("input"));
+    columns.type = "number";
+    columns.min = 1;
+    columns.max = STACK_ITEM_LIMIT;
+    const gap = field("gap", "Gap (px)", document.createElement("input"));
+    gap.type = "number";
+    gap.min = 0;
+    gap.max = 40;
+    const legacyBars = field("bars", "Bars count (2–5)", f.mb_bars.cloneNode(true));
+    const legacyTicks = field("ticks", "Target ticks per bar (8–40)", f.mb_ticks.cloneNode(true));
+    const panels = document.createElement("div");
+    details.append(panels);
+    container.append(details);
+    let entries = [];
+    let defaults = {};
+
+    function addPanel(entry, index) {
+      const panel = document.createElement("details");
+      const title = document.createElement("summary");
+      const select = f.style.cloneNode(true);
+      select.id = `${editorId}-animation-${index + 1}`;
+      select.setAttribute("aria-label", `Animation ${index + 1} style`);
+      for (const option of [...select.options]) {
+        option.hidden = option.disabled = false;
+        if (option.value === "wheel" || (option.value === "pro" && !userCanUseProMode()) ||
+          (option.value === "multibar" && depth >= STACK_DEPTH_LIMIT - 1)) option.remove();
+      }
+      select.value = entry?.style || "bar";
+      if (!select.value) select.value = "bar";
+      const settings = document.createElement("div");
+      settings.id = select.id + "-settings";
+      panel.append(title, select, settings);
+      panels.append(panel);
+      const updateTitle = () => { title.textContent = `Animation ${index + 1} · ${select.selectedOptions[0].textContent}`; };
+      updateTitle();
+      select.addEventListener("change", updateTitle);
+      const editor = createSubanimationEditor(settings, select, true, depth + 1);
+      editor.load(entry?.settings, defaults);
+      return { panel, read: () => ({ style: select.value, settings: editor.read() }) };
+    }
+
+    function refresh() {
+      details.hidden = picker.value !== "multibar";
+      if (details.hidden) return;
+      const legacy = layout.value === "legacy";
+      count.parentElement.hidden = gap.parentElement.hidden = panels.hidden = legacy;
+      columns.parentElement.hidden = layout.value !== "grid";
+      legacyBars.parentElement.hidden = legacyTicks.parentElement.hidden = !legacy;
+      if (legacy) return;
+      const target = clamp(Math.trunc(Number(count.value) || 1), 1, STACK_ITEM_LIMIT);
+      count.value = target;
+      while (entries.length < target) entries.push(addPanel(null, entries.length));
+      entries.forEach(({ panel }, index) => { panel.hidden = index >= target; });
+    }
+    count.onchange = layout.onchange = refresh;
+    return {
+      refresh,
+      load(stack, appearance) {
+        defaults = appearance;
+        panels.replaceChildren();
+        entries = [];
+        layout.value = ["vertical", "horizontal", "grid"].includes(stack?.layout) ? stack.layout : "legacy";
+        count.value = clamp(stack?.items?.length || 2, 1, STACK_ITEM_LIMIT);
+        columns.value = stack?.columns ?? 2;
+        gap.value = stack?.gap ?? 8;
+        legacyBars.value = appearance.mb_bars ?? "";
+        legacyTicks.value = appearance.mb_ticks ?? "";
+        if (layout.value !== "legacy" && Array.isArray(stack.items)) {
+          entries = stack.items.slice(0, STACK_ITEM_LIMIT).map(addPanel);
+        }
+        details.open = false;
+        refresh();
+      },
+      read() {
+        if (layout.value === "legacy") return {
+          stack: null,
+          mb_bars: legacyBars.value === "" ? null : clamp(+legacyBars.value, 2, 5),
+          mb_ticks: legacyTicks.value === "" ? null : clamp(+legacyTicks.value, 8, 40)
+        };
+        refresh();
+        return { stack: { layout: layout.value,
+          columns: clamp(Math.trunc(+columns.value), 1, STACK_ITEM_LIMIT),
+          gap: clamp(Math.trunc(+gap.value), 0, 40),
+          items: entries.slice(0, +count.value).map(entry => entry.read()) } };
+      }
+    };
+  }
+
+  function createSubanimationEditor(container, picker, allowLetters = false, depth = 0) {
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     details.append(summary);
     container.append(details);
     const fields = {};
+    let stackEditor;
+    let currentSettings;
+    let currentDefaults;
     function addField(key, source, label) {
       const row = document.createElement("div");
       row.className = "field";
@@ -3309,19 +3430,25 @@
       nestedContainer.id = `${container.id}-betweenLetters`;
       nestedContainer.className = "subanimation-options";
       betweenLetters.append(nestedContainer);
-      nested = createSubanimationEditor(nestedContainer, fields.lettersSubanimation);
+      if (depth < STACK_DEPTH_LIMIT) nested = createSubanimationEditor(nestedContainer, fields.lettersSubanimation, false, depth + 1);
+      else fields.lettersSubanimation.querySelector('option[value="multibar"]').remove();
     }
 
     function refresh() {
       const style = picker.value;
       const hasLetters = style === "letters" || style === "pro";
       const styleName = picker.selectedOptions[0]?.textContent;
-      summary.textContent = `${styleName} settings`;
+      summary.textContent = style === "multibar" ? "Stack colors" : `${styleName} settings`;
       details.hidden = style === "none";
       primary.hidden = !customColors.checked;
       secondary.hidden = !customColors.checked || !["color", "pro"].includes(style);
       ring.hidden = style !== "ring";
-      bars.hidden = ticks.hidden = !["multibar", "pro"].includes(style);
+      bars.hidden = ticks.hidden = style !== "pro";
+      if (style === "multibar" && !stackEditor && depth < STACK_DEPTH_LIMIT) {
+        stackEditor = createStackEditor(container, picker, depth);
+        stackEditor.load(currentSettings?.stack, currentSettings || currentDefaults || {});
+      }
+      stackEditor?.refresh();
       easing.hidden = !["bar", "ring", "pie", "color", "pro"].includes(style);
       if (letters) letters.hidden = betweenLetters.hidden = !hasLetters;
     }
@@ -3330,6 +3457,9 @@
 
     return {
       load(settings, defaults) {
+        currentSettings = settings;
+        currentDefaults = defaults;
+        stackEditor?.load(settings?.stack, settings || defaults);
         customColors.checked = !!settings?.color;
         fields.color.value = settings?.color ?? defaults.color ?? "#6c7bff";
         fields.color2.value = settings?.color2 ?? defaults.color2 ?? fields.color.value;
@@ -3338,10 +3468,11 @@
           fields[key].value = (settings ? settings[key] : defaults[key]) ?? "";
         }
         fields.ease.value = settings?.ease ?? "linear";
-        if (nested) {
+        if (letters) {
           fields.letters_n.value = settings?.letters_n ?? "";
           fields.lettersSubanimation.value = normalizeSubanimation(settings?.lettersSubanimation ?? defaults.lettersSubanimation);
-          nested.load(settings?.lettersSubanimationSettings, { color: fields.color.value, color2: fields.color2.value });
+          if (!fields.lettersSubanimation.value) fields.lettersSubanimation.value = "bar";
+          nested?.load(settings?.lettersSubanimationSettings, { color: fields.color.value, color2: fields.color2.value });
         }
         details.open = false;
         refresh();
@@ -3350,22 +3481,24 @@
         const result = {};
         if (customColors.checked) {
           result.color = fields.color.value;
-          result.color2 = fields.color2.value;
+          if (["color", "pro"].includes(picker.value)) result.color2 = fields.color2.value;
         }
         for (const key of ["ring_thickness", "mb_bars", "mb_ticks", "letters_n"]) {
           const input = fields[key];
           if (input) result[key] = input.value === "" ? null : clamp(Math.round(+input.value), +input.min, +input.max);
         }
         result.ease = fields.ease.value;
-        if (nested) {
+        if (letters) {
           result.lettersSubanimation = fields.lettersSubanimation.value;
-          result.lettersSubanimationSettings = nested.read();
+          result.lettersSubanimationSettings = nested?.read();
         }
+        if (picker.value === "multibar" && stackEditor) Object.assign(result, stackEditor.read());
         return result;
       }
     };
   }
 
+  const timerStackEditor = createStackEditor($("#timerStackOptions"), f.style, 0);
   const wheelCountdownPicker = $("#wheelCountdown");
   const wheelCountdownEditor = createSubanimationEditor($("#wheelCountdownOptions"), wheelCountdownPicker, true);
   const lettersSubanimationEditor = createSubanimationEditor($("#lettersSubanimationOptions"), f.lettersSubanimation);
@@ -3424,7 +3557,7 @@
       format: template?.format || (draftUnits === "custom" ? getDefaultCustomFormat() : "{HH}:{mm}:{ss}"),
       ring_thickness: template?.ring_thickness ?? 10, ease: template?.ease || "linear", tick: template?.tick ?? 100, ms: template?.ms || "off",
       dotsCount: template?.dotsCount ?? 60, mb_bars: template?.mb_bars ?? null, mb_ticks: template?.mb_ticks ?? null, letters_n: template?.letters_n ?? null, lettersSubanimation: template?.lettersSubanimation,
-      lettersSubanimationSettings: template?.lettersSubanimationSettings,
+      lettersSubanimationSettings: template?.lettersSubanimationSettings, stack: template?.stack,
       triggers: template?.triggers || [], doneSoundDataUrl: template?.doneSoundDataUrl || null, doneTts: template?.doneTts || "", prestigeLevel:0,
       smartMethod: "manifold", smartUrl: ""
     };
@@ -3450,6 +3583,7 @@
       mb_bars: draft.mb_bars, mb_ticks: draft.mb_ticks
     });
     loadWheelCountdown(draft.wheel);
+    timerStackEditor.load(draft.stack ?? (!id && template?.style !== "multibar" ? { layout: "vertical" } : null), draft);
     if (f.style) {
       lastStyleSelection = f.style.value;
       if (!userCanUseProMode() && f.style.value === "pro") {
@@ -4171,6 +4305,7 @@
       lettersSubanimationSettings: lettersSubanimationEditor.read(),
       letters_n: (f.letters_n && f.letters_n.value) ? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
       mb_ticks: f.mb_ticks.value? Math.max(8, Math.min(40, +f.mb_ticks.value)) : null,
+      ...(f.style.value === "multibar" ? timerStackEditor.read() : {}),
       wheel, triggers, doneSoundDataUrl:sound, doneTts: isWheel ? "" : f.doneTts.value
     };
     if (tpl.style === "pro" && !userCanUseProMode()) {
@@ -4325,6 +4460,7 @@
       lettersSubanimation: normalizeSubanimation(f.lettersSubanimation.value),
       lettersSubanimationSettings: lettersSubanimationEditor.read(),
       letters_n: f.letters_n.value? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
+      ...(f.style.value === "multibar" ? timerStackEditor.read() : {}),
       loopConfig,
       loopCount: existing?.loopCount ?? 0
     };
@@ -4630,7 +4766,7 @@
           wheelClient = client;
           if (card.isConnected) client.attachWheel(card, () => openEditor(t.id));
         }).catch(() => { subt.textContent = "Wheel could not be loaded."; });
-      } else subt.textContent = "Wheel requires Owner or Beta Tester access.";
+      } else subt.textContent = "Sign in to use Wheel timers.";
     } else if (splitStyle === "color"){
       const preview = createColorPreviewElement();
       card.appendChild(preview);
@@ -4905,7 +5041,11 @@
     if (style==="ring") return drawRing(cvs,t);
     if (style==="pie") return drawPie(cvs,t);
     if (style==="letters") return drawLetters(cvs,t);
-    if (style==="multibar") return drawMultiBar(cvs,t);
+    if (style === "multibar") {
+      if (!t.stack) return drawMultiBar(cvs, t);
+      const duration = t.total0 || baseTotal(t);
+      return drawCountdownStyle(cvs, t, clamp(1 - remainingMs(t) / duration, 0, 1), duration, style, true);
+    }
   }
   function ringRadius(cvs, px){ const dpr=window.devicePixelRatio||1; return (px||10)*dpr; }
   function drawRing(cvs,t,phase=null){
@@ -5139,6 +5279,34 @@
     drawCountdownStyle(cvs, settings, phase, duration, style, true);
   }
 
+  const stackCanvases = new WeakMap();
+  function drawAnimationStack(cvs, settings, phase, duration) {
+    const { stack } = settings;
+    const items = stack.items.slice(0, STACK_ITEM_LIMIT);
+    if (!items.length) return;
+    const columns = stack.layout === "horizontal" ? items.length
+      : stack.layout === "grid" ? clamp(Math.trunc(+stack.columns) || 1, 1, items.length) : 1;
+    const rows = Math.ceil(items.length / columns);
+    const gap = Math.max(0, Math.min((window.devicePixelRatio || 1) * (Number(stack.gap) || 0),
+      cvs.width / columns / 3, cvs.height / rows / 3));
+    const width = Math.floor((cvs.width - (columns - 1) * gap) / columns);
+    const height = Math.floor((cvs.height - (rows - 1) * gap) / rows);
+    if (width < 1 || height < 1) return;
+    const panels = stackCanvases.get(cvs) || [];
+    stackCanvases.set(cvs, panels);
+    const ctx = cvs.getContext("2d");
+    for (const [index, item] of items.entries()) {
+      if (!item || !KNOWN_ANIMATION_STYLES.includes(item.style)) continue;
+      const panel = panels[index] ??= document.createElement("canvas");
+      if (panel.width !== width) panel.width = width;
+      if (panel.height !== height) panel.height = height;
+      panel.getContext("2d").clearRect(0, 0, width, height);
+      drawCountdownStyle(panel, subanimationAppearance(settings, { stack: null, ...item.settings }), phase, duration, item.style, true);
+      ctx.drawImage(panel, (index % columns) * (width + gap), Math.floor(index / columns) * (height + gap));
+    }
+    panels.length = items.length;
+  }
+
   function drawCountdownStyle(cvs, settings, phase, duration, style, allowLetters) {
     const ctx = cvs.getContext("2d");
     const { width, height } = cvs;
@@ -5150,7 +5318,11 @@
       return drawRing(cvs, { color, ring_thickness }, ease(phase));
     }
     if (style === "pie") return drawPie(cvs, { color }, ease(phase));
-    if (style === "multibar") return drawMultiBar(cvs, { ...settings, total0: duration }, phase);
+    if (style === "none") return;
+    if (style === "multibar") {
+      if (Array.isArray(settings.stack?.items)) return drawAnimationStack(cvs, settings, phase, duration);
+      return drawMultiBar(cvs, { ...settings, total0: duration }, phase);
+    }
 
     if (style === "pro") {
       const parts = PRO_SPLIT_STYLES.filter(part => allowLetters || part !== "letters");
@@ -5169,7 +5341,7 @@
       for (const [index, part] of parts.entries()) {
         const panelContext = panel.getContext("2d");
         panelContext.clearRect(0, 0, column, height);
-        drawCountdownStyle(panel, settings, phase, duration, part, allowLetters);
+        drawCountdownStyle(panel, { ...settings, stack: null }, phase, duration, part, allowLetters);
         ctx.drawImage(panel, index * (column + gap), 0);
       }
       return;
@@ -5924,6 +6096,7 @@
       f.color.value = template.color || "#6c7bff";
       f.color2.value = template.color2 || f.color.value;
       loadTimerFormat(template);
+      timerStackEditor.load(template.stack, template);
       f.ring_thickness.value = template.ring_thickness ?? 10;
       f.ease.value = template.ease || "linear";
       f.tick.value = template.tick ?? 100;
