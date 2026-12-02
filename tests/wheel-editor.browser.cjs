@@ -511,7 +511,7 @@ const assert = require('node:assert/strict');
     const anchor = nextAt - 60_000;
     Object.assign(pausedTimer.wheel, {
       label: 'Paused_countdown', interval: 60_000, schedule: '',
-      anchor, nextAt, lastAt: anchor, lastEnd: anchor, cutoff: Date.now() + 120_000,
+      anchor, nextAt, lastAt: anchor, lastEnd: anchor, total: 10_000, cutoff: Date.now() + 120_000,
       count: 1, model: { version: 1, start: new Date(anchor).toISOString(), intervals: [], tailRatePerHour: 60 },
       countdown: 'letters', countdownSettings: {
         letters_n: 1, lettersSubanimation: 'bar',
@@ -525,7 +525,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=24');
+      const wheel = await import('/wheel/client.mjs?v=25');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -539,7 +539,7 @@ const assert = require('node:assert/strict');
     }, { timer: pausedTimer, run: queuedRun, key: pausedRunKey });
     assert.equal(frames.status, 'Playback paused · 1 queued');
     assert.equal(frames.frames.length, 2);
-    assert.ok(frames.frames.every(frame => frame.style === 'letters' && frame.duration > 25_000));
+    assert.ok(frames.frames.every(frame => frame.style === 'letters' && frame.duration === 60_000 && frame.remaining < frame.duration));
     assert.ok(frames.frames[1].remaining < frames.frames[0].remaining);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');

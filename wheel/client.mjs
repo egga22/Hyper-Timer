@@ -1029,7 +1029,8 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   // Collection can be waiting on the trigger service after a spin is due.
   // Keep the display on the schedule while that result is being collected.
   let countdownAt = state.terminal ? undefined : run.nextAt;
-  let countdownStart = state.lastEnd;
+  // Measure from the previous scheduled spin, independent of reserved motion time.
+  let countdownStart = state.lastAt;
   if (countdownAt !== undefined && countdownAt <= now) {
     let checked = 0;
     for (const at of spinTimes(run.schedule, countdownAt - 1)) {
@@ -1037,7 +1038,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         countdownAt = at;
         break;
       }
-      countdownStart = at + run.config.total;
+      countdownStart = at;
       countdownAt = undefined;
       if (++checked === 128) break;
     }
