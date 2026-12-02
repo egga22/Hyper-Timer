@@ -406,11 +406,9 @@ const assert = require('node:assert/strict');
     await stack.getByLabel('Layout', { exact: true }).last().selectOption('horizontal');
     await page.locator('#saveBtn').click();
     await page.locator('.card').filter({ hasText: 'Nested animation grid' }).waitFor();
-    const savedStack = await page.evaluate(() => Object.keys(localStorage)
-      .filter(key => key.startsWith('hyperTimer')).flatMap(key => {
-        const data = JSON.parse(localStorage.getItem(key));
-        return Array.isArray(data) ? data : [];
-      }).find(timer => timer.name === 'Nested animation grid')?.stack);
+    const savedStack = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem('hyperTimer_v6_timers') || '[]')
+        .find(timer => timer.name === 'Nested animation grid')?.stack);
     assert.equal(savedStack.layout, 'grid');
     assert.equal(savedStack.items[0].style, 'ring');
     assert.equal(savedStack.items[1].settings.stack.layout, 'horizontal');
