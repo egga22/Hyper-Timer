@@ -76,14 +76,19 @@ const assert = require('node:assert/strict');
           return route.fulfill({ json: { earliest: body.since + 1 }, headers });
         }
         if (url.pathname === '/api/wheel/reveal') {
-          const { at, readOnly } = route.request().postDataJSON();
-          const device = route.request().frame().page();
-          if (readOnly) return route.fulfill({ json: { reveal: reveals.get(at) ?? null }, headers });
-          if (device !== page) await slowRevealPending;
-          const { nextAt, interval, label } = timers[0].wheel;
-          matcherCalls.push({ label });
-          if (!reveals.has(at)) reveals.set(at, { at, earliest: nextAt + interval + 1, revealAt: Date.now() + 600 });
-          return route.fulfill({ json: { reveal: reveals.get(at) }, headers });
+          const { id, at, readOnly, apiKey } = route.request().postDataJSON();
+          const key = JSON.stringify([id, at]);
+          if (readOnly) return route.fulfill({ json: { reveal: reveals.get(key) ?? null }, headers });
+          if (route.request().frame().page() !== page) await slowRevealPending;
+          const { nextAt, interval, label, rss, startedAt: since, cutoff } = timers.find(timer => String(timer.id) === id).wheel;
+          if (!reveals.has(key)) {
+            if (rss) {
+              const path = rss.sources || rss.rules || rss.ai ? '/api/wheel/rss/v2/matches' : '/api/wheel/rss/matches';
+              rssCalls.push({ action: 'matches', path, ...rss, since, cutoff, apiKey });
+            } else matcherCalls.push({ label });
+            reveals.set(key, { at, earliest: rss ? since + 1 : nextAt + interval + 1, revealAt: Date.now() + 600 });
+          }
+          return route.fulfill({ json: { reveal: reveals.get(key) }, headers });
         }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
@@ -173,7 +178,7 @@ const assert = require('node:assert/strict');
       }, firstAt)).jsonValue()));
     assert.deepEqual(phoneFirst, desktopFirst);
     releaseSlowReveal();
-    const reveal = reveals.get(firstAt);
+    const reveal = reveals.get(JSON.stringify([String(timers[0].id), firstAt]));
     assert.ok(desktopFirst.finishedAt > reveal.revealAt);
     assert.ok(desktopFirst.finishedAt <= reveal.revealAt + 1000);
     await countdown.waitFor();
