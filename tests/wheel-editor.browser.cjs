@@ -92,7 +92,10 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
-          if (body.label === 'Paused_countdown') return route.fulfill({ json: { earliest: null }, headers });
+          if (body.label === 'Paused_countdown') {
+            await new Promise(resolve => setTimeout(resolve, 600));
+            return route.fulfill({ json: { earliest: null }, headers });
+          }
           matcherCalls.push(body);
           if (route.request().frame().page() !== page) await new Promise(resolve => setTimeout(resolve, 350));
           const { nextAt, interval } = timers[0].wheel;
@@ -519,10 +522,10 @@ const assert = require('node:assert/strict');
     const frames = await page.evaluate(async ({ timer, run, key }) => {
       localStorage.setItem(key, JSON.stringify({
         ...run, startedAt: timer.wheel.startedAt, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
-        lastAt: timer.wheel.nextAt, lastEnd: timer.wheel.nextAt + timer.wheel.total,
+        lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=23');
+      const wheel = await import('/wheel/client.mjs?v=24');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
