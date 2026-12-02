@@ -276,6 +276,17 @@
           <div class="field"><label for="wheelCountdown">Between spins</label><select id="wheelCountdown"><option value="bar">Bar</option><option value="ring">Ring</option><option value="pie">Pie</option><option value="multibar">Stack</option><option value="letters">Letters</option><option value="color">Color</option><option value="pro">Pro Mode (Split)</option><option value="none">No animation</option></select></div>
           <div id="wheelCountdownOptions"></div>
         </details>
+        <details id="wheelOddsTransitionSection" hidden>
+          <summary>Odds between spins</summary>
+          <div class="field">
+            <label for="wheelOddsTransition">Wedge resizing</label>
+            <select id="wheelOddsTransition">
+              <option value="">Use account default</option>
+              <option value="smooth">Resize gradually</option>
+              <option value="instant">Resize instantly</option>
+            </select>
+          </div>
+        </details>
         <details>
           <summary>Wheel colors and visibility</summary>
           <div class="field-row">
@@ -646,6 +657,17 @@
               <option value="continue">Continue elapsed time</option>
             </select>
           </div>
+          <details id="settingsWheelOdds" hidden>
+            <summary>Advanced wheel settings</summary>
+            <div class="field">
+              <label for="settingsWheelOddsDefault">Default wedge resizing between spins</label>
+              <select id="settingsWheelOddsDefault">
+                <option value="smooth">Resize gradually</option>
+                <option value="instant">Resize instantly</option>
+              </select>
+            </div>
+            <label><input type="checkbox" id="settingsWheelOddsOverrides"> Allow individual wheel timers to override this default</label>
+          </details>
           <div class="settings-actions">
             <button class="btn primary" type="button" id="settingsDefaultsSaveBtn">Save Defaults</button>
           </div>
@@ -798,6 +820,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=16" defer></script>
-<script src="script.js?v=26" defer></script>
+<script src="script.js?v=27" defer></script>
 </body>
 </html>
