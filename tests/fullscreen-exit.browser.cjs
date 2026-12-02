@@ -97,7 +97,35 @@ const expose = `window.fullscreenTest = {
         return [bars, canvasComposites, caption];
       });
     });
-    assert.deepEqual(subanimationDrawCounts, [[0, 0, ""], [0, 1, "Next letter in 1s"], [0, 0, ""], [2, 0, "Next letter in 1s"], [0, 1, "Next letter in 5s"]]);
+    assert.deepEqual(subanimationDrawCounts, [[0, 0, ""], [0, 1, "Next letter in 1s"], [0, 0, ""], [0, 1, "Next letter in 1s"], [0, 1, "Next letter in 5s"]]);
+    const scheduledCaptions = await page.evaluate(() => {
+      const wrap = document.createElement('div');
+      const canvas = wrap.appendChild(document.createElement('canvas'));
+      const start = Date.now();
+      const timer = {
+        mode: 'datetime', start, targetMs: start + 50000, letters_n: 1
+      };
+      const originalNow = Date.now;
+      try {
+        return [-60000, -1, 0, 1999, 2000, 50000].map(offset => {
+          Date.now = () => start + offset;
+          const labels = [];
+          canvas.getContext('2d').fillText = text => labels.push(text);
+          fullscreenTest.drawLetters(canvas, timer);
+          return labels;
+        });
+      } finally {
+        Date.now = originalNow;
+      }
+    });
+    assert.deepEqual(scheduledCaptions, [
+      ['A', 'Next letter in 1m 2s'],
+      ['A', 'Next letter in 3s'],
+      ['A', 'Next letter in 2s'],
+      ['A', 'Next letter in 1s'],
+      ['B', 'Next letter in 2s'],
+      ['Z']
+    ]);
     const base = { name: 'Layout regression', mode: 'duration', duration: 3600000,
       total0: 3600000, start: Date.now() - 900000, color: '#6c7bff', color2: '#ff0000',
       units: 'hms', tick: 16, ms: 'off', triggers: [], loopConfig: { enabled: false } };
