@@ -1205,6 +1205,76 @@
     });
   }
 
+  const formatPresetPicker = $("#formatPreset");
+  const formatPresetName = $("#formatPresetName");
+  const DEFAULT_FORMAT_PRESETS = [...f.units.options].filter(option => option.value !== "custom")
+    .map(option => ({ id: option.value, name: option.textContent, units: option.value }));
+  const percentageDigits = value => clamp(Math.trunc(Number(value) || 0), 0, 6);
+
+  function formatPresetList() {
+    return userPreferences.formatPresets ?? DEFAULT_FORMAT_PRESETS;
+  }
+
+  function renderFormatPresets(selected = "") {
+    formatPresetPicker.replaceChildren(new Option("Current format", ""), ...formatPresetList()
+      .map(preset => new Option(preset.name, preset.id)));
+    formatPresetPicker.value = selected;
+    const index = formatPresetList().findIndex(preset => preset.id === selected);
+    formatPresetName.value = formatPresetList()[index]?.name || "";
+    $("#formatPresetUpdate").disabled = $("#formatPresetDelete").disabled = index < 0;
+    $("#formatPresetUp").disabled = index < 1;
+    $("#formatPresetDown").disabled = index < 0 || index === formatPresetList().length - 1;
+  }
+
+  function loadTimerFormat(format) {
+    f.units.value = sanitizeUnitsPreference(format.units);
+    f.format.value = resolveFormatForUnits(f.units.value, format.format);
+    $("#percentDigits").value = percentageDigits(format.percentDigits);
+    const match = formatPresetList().find(preset => preset.units === f.units.value
+      && (preset.units !== "custom" || preset.format === f.format.value)
+      && (preset.units !== "autopct" || percentageDigits(preset.percentDigits) === percentageDigits(format.percentDigits)));
+    renderFormatPresets(match?.id);
+  }
+
+  formatPresetPicker.onchange = () => {
+    const preset = formatPresetList().find(item => item.id === formatPresetPicker.value);
+    if (preset) {
+      f.units.value = preset.units;
+      f.format.value = resolveFormatForUnits(preset.units, preset.format);
+      $("#percentDigits").value = percentageDigits(preset.percentDigits);
+    }
+    renderFormatPresets(preset?.id);
+    updateStyleUI();
+  };
+
+  for (const action of ["Add", "Update", "Delete", "Up", "Down"]) {
+    $("#formatPreset" + action).onclick = () => {
+      const presets = [...formatPresetList()];
+      let selected = formatPresetPicker.value;
+      const index = presets.findIndex(preset => preset.id === selected);
+      if (action === "Add" || action === "Update") {
+        const name = formatPresetName.value.trim();
+        if (!name) { formatPresetName.focus(); return; }
+        if (action === "Add") selected = uid("fmt_");
+        const preset = { id: selected, name, units: f.units.value,
+          format: resolveFormatForUnits(f.units.value, f.format.value),
+          percentDigits: percentageDigits($("#percentDigits").value) };
+        if (action === "Add") presets.push(preset);
+        else presets[index] = preset;
+      } else if (action === "Delete") {
+        presets.splice(index, 1);
+        selected = "";
+      } else {
+        const other = index + (action === "Up" ? -1 : 1);
+        [presets[index], presets[other]] = [presets[other], presets[index]];
+      }
+      userPreferences.formatPresets = presets;
+      savePreferencesForCurrentUser();
+      renderFormatPresets(selected);
+      if (currentUser) pushPreferencesToCloud().catch(() => {});
+    };
+  }
+
   function sanitizePreferences(prefs) {
     const base = prefs && typeof prefs === "object" ? prefs : {};
     const loopsEnabledRaw = base.loopsEnabled;
@@ -1216,6 +1286,10 @@
       ? DEFAULT_PREFERENCES.percentHoverEnabled
       : sanitizeBoolean(percentHoverEnabledRaw);
     return {
+      formatPresets: Array.isArray(base.formatPresets) ? base.formatPresets
+        .filter(preset => preset && typeof preset.id === "string" && typeof preset.name === "string")
+        .map(preset => ({ id: preset.id, name: preset.name, units: sanitizeUnitsPreference(preset.units),
+          format: sanitizeCustomFormat(preset.format), percentDigits: percentageDigits(preset.percentDigits) })) : undefined,
       defaultStyle: sanitizeStylePreference(base.defaultStyle),
       defaultUnits: sanitizeUnitsPreference(base.defaultUnits),
       autoDisplayMode: sanitizeAutoDisplayMode(base.autoDisplayMode ?? base.autoMode ?? base.autoUnitsMode),
@@ -2398,18 +2472,20 @@
     return {d,h,m,s,ms,totals,totalm:Math.floor(t/60000), totalH:Math.floor(t/3600000), totalD:Math.floor(t/86400000)};
   }
   function fmtCustom(tmpl, S, name, timerObj=null){
-    let percentStr = "0";
-    if (timerObj) {
-      const progress = calculateProgress(timerObj);
-      const percent = Math.round(progress * 100);
-      percentStr = String(percent);
-    }
-    const map = {"{DD}":String(S.d), "{HH}":pad2(S.h), "{mm}":pad2(S.m), "{ss}":pad2(S.s), "{ms3}":pad3(S.ms),
-      "{totalD}":String(S.totalD), "{totalH}":String(S.totalH), "{totalm}":String(S.totalm), "{totals}":String(S.totals),
-      "{name}": name || "", "{percent}": percentStr};
-    let out = tmpl;
-    for (const k in map) out = out.split(k).join(map[k]);
-    return out;
+    const map = { DD: S.d, HH: pad2(S.h), mm: pad2(S.m), ss: pad2(S.s), ms3: pad3(S.ms),
+      totalD: S.totalD, totalH: S.totalH, totalm: S.totalm, totals: S.totals, name: name || "" };
+    return tmpl.replace(/\{(\w+)(?::(\d+))?\}/g, (token, key, precision) => {
+      if (key === "percent") return displayPercent(timerObj, percentageDigits(precision));
+      if (Object.hasOwn(map, key)) return map[key];
+      if (KNOWN_UNIT_CHOICES.includes(key) && key !== "custom") {
+        return formatTimeParts(S, key, timerObj?.ms === "on", null, name, timerObj);
+      }
+      return token;
+    });
+  }
+
+  function displayPercent(timer, digits) {
+    return ((timer ? calculateProgress(timer) : 0) * 100).toFixed(digits);
   }
 
   function formatAutoClassic(S, showMs){
@@ -2458,19 +2534,11 @@
     return formatAutoClassic(S, showMs);
   }
   
-  function formatAutoWithPercent(S, showMs, mode, timerObj){
-    const autoText = formatAutoByMode(S, showMs, mode);
-    let percentStr = "0";
-    if (timerObj) {
-      const progress = calculateProgress(timerObj);
-      const percent = Math.round(progress * 100);
-      percentStr = String(percent);
-    }
-    return autoText + " (" + percentStr + "%)";
-  }
-  
   function fmt(t, units="auto", showMs=false, tmpl=null, name="", timerObj=null){
-    const S = splitTime(t);
+    return formatTimeParts(splitTime(t), units, showMs, tmpl, name, timerObj);
+  }
+
+  function formatTimeParts(S, units, showMs, tmpl, name, timerObj) {
     switch (units){
       case "d": return S.d + " day" + (S.d!==1?"s":"");
       case "dhm": { const parts=[]; if(S.d) parts.push(S.d+"d"); if(S.d||S.h) parts.push(S.h+"h"); parts.push(S.m+"m"); return parts.join(" "); }
@@ -2480,7 +2548,7 @@
       case "custom": return fmtCustom(tmpl || "{HH}:{mm}:{ss}", S, name, timerObj);
       case "autopct": {
         const mode = getAutoDisplayMode();
-        return formatAutoWithPercent(S, showMs, mode, timerObj);
+        return formatAutoByMode(S, showMs, mode) + " (" + displayPercent(timerObj, percentageDigits(timerObj?.percentDigits)) + "%)";
       }
       case "auto":
       default:{
@@ -2990,7 +3058,7 @@
       return;
     }
     if (t.style === "pro") ensureProSplitState(t);
-    const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, format: resolveFormatForUnits(t.units, t.format),
+    const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, percentDigits:t.percentDigits, format: resolveFormatForUnits(t.units, t.format),
       awakeFullscreen:t.awakeFullscreen, awakeBoard:t.awakeBoard, fullscreenPlacement:t.fullscreenPlacement,
       fullscreenText:t.fullscreenText, fullscreenControls:t.fullscreenControls,
       ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n, lettersSubanimation: normalizeSubanimation(t.lettersSubanimation),
@@ -3182,6 +3250,7 @@
       field.hidden = !applicable[field.dataset.visualField].includes(styleVal);
     }
     customFormatRow.classList.toggle("invisible", wheelSelected || f.units.value !== "custom");
+    $("#percentDigitsRow").hidden = wheelSelected || f.units.value !== "autopct";
     if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
       $("#wheelEditor").dataset.open = "true";
       prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
@@ -3352,7 +3421,7 @@
       fullscreenPlacement: template?.fullscreenPlacement,
       fullscreenText: template?.fullscreenText,
       fullscreenControls: template?.fullscreenControls ?? null,
-      units: draftUnits,
+      units: draftUnits, percentDigits: template?.percentDigits,
       format: template?.format || (draftUnits === "custom" ? getDefaultCustomFormat() : "{HH}:{mm}:{ss}"),
       ring_thickness: template?.ring_thickness ?? 10, ease: template?.ease || "linear", tick: template?.tick ?? 100, ms: template?.ms || "off",
       dotsCount: template?.dotsCount ?? 60, mb_bars: template?.mb_bars ?? null, mb_ticks: template?.mb_ticks ?? null, letters_n: template?.letters_n ?? null, lettersSubanimation: template?.lettersSubanimation,
@@ -3372,15 +3441,8 @@
     previewFullscreenLayout();
     f.name.value = (editingTemplate ? template.name : draft.name)||""; f.mode.value=draft.style === "wheel" ? "chance" : draft.mode || "duration"; f.style.value=draft.style||"bar"; f.color.value=draft.color||"#6c7bff";
     if (f.color2) f.color2.value = draft.color2 || draft.color || "#6c7bff";
-    f.units.value = draft.units || "auto";
-    if (f.units.value === "custom") {
-      f.format.value = resolveCustomFormatValue(draft.format || getDefaultCustomFormat());
-    } else {
-      const fallbackFormat = typeof draft.format === "string" && draft.format.trim()
-        ? draft.format.trim()
-        : DEFAULT_PREFERENCES.defaultCustomFormat;
-      f.format.value = fallbackFormat;
-    }
+    loadTimerFormat(draft);
+    $("#formatSettings").open = false;
     f.ring_thickness.value=draft.ring_thickness??10; f.ease.value=draft.ease||"linear"; f.tick.value=draft.tick??100; f.ms.value=draft.ms||"off";
     f.mb_bars.value = draft.mb_bars ?? ""; f.mb_ticks.value = draft.mb_ticks ?? ""; if (f.letters_n) f.letters_n.value = draft.letters_n ?? "";
     f.lettersSubanimation.value = normalizeSubanimation(draft.lettersSubanimation);
@@ -4101,7 +4163,7 @@
       fullscreenControls: readTimerFullscreenOverride(),
       id: update && editorSourceTemplate.id ? editorSourceTemplate.id : uid("tpl_"), name: f.name.value.trim() || "Template", style: f.style.value, color: f.color.value,
       color2: f.color2.value || f.color.value,
-      units: f.units.value,
+      units: f.units.value, percentDigits: percentageDigits($("#percentDigits").value),
       format: resolveFormatForUnits(f.units.value, f.format.value),
       ring_thickness: +f.ring_thickness.value || 10,
       ease: f.ease.value, tick: +f.tick.value || 100, ms: f.ms.value,
@@ -4212,7 +4274,7 @@
           ...existing, id: wheelId, name: f.name.value.trim() || "Wheel timer",
           style: "wheel", mode: "datetime", start: wheel.startedAt, targetMs: wheel.cutoff,
           total0: wheel.cutoff - wheel.startedAt, color: f.color.value, color2: f.color2.value,
-          units: f.units.value, fullscreenControls: readTimerFullscreenOverride(), pinned: existing?.pinned,
+          units: f.units.value, percentDigits: percentageDigits($("#percentDigits").value), fullscreenControls: readTimerFullscreenOverride(), pinned: existing?.pinned,
           fullscreenPlacement: $("#fullscreenPlacement").value, fullscreenText: $("#fullscreenText").value,
           awakeFullscreen: $("#timerAwakeFullscreen").value, awakeBoard: $("#timerAwakeBoard").checked,
           wheel, triggers: [], loopConfig: null, completed: false, paused: false
@@ -4255,7 +4317,7 @@
       fullscreenControls: readTimerFullscreenOverride(),
       id: editId || uid("t_"), name: f.name.value.trim() || "Untitled", style: f.style.value, color: f.color.value,
       color2: f.color2.value || f.color.value,
-      units: f.units.value,
+      units: f.units.value, percentDigits: percentageDigits($("#percentDigits").value),
       format: resolveFormatForUnits(f.units.value, f.format.value),
       ring_thickness: +f.ring_thickness.value || 10,
       ease: f.ease.value, tick: +f.tick.value || 100, ms: f.ms.value,
@@ -4805,12 +4867,14 @@
     if (!Number.isFinite(total) || !Number.isFinite(remaining)) return "Next percentage unavailable";
     if (total <= 0 || remaining <= 0) return "Timer complete";
 
-    const displayed = Math.round(Math.max(0, (total - remaining) / total) * 100);
+    const digits = percentageDigits(t.percentDigits);
+    const scale = 10 ** digits;
+    const displayed = Math.round(Math.max(0, (total - remaining) / total) * 100 * scale);
     const next = displayed + 1;
     // The displayed percentage rounds up at the half-point.
-    const threshold = displayed === 100 ? total : total * ((next - 0.5) / 100);
+    const threshold = displayed === 100 * scale ? total : total * ((next - 0.5) / (100 * scale));
     const wait = Math.max(0, remaining - total + threshold);
-    const destination = displayed === 100 ? "until complete" : `to ${next}%`;
+    const destination = displayed === 100 * scale ? "until complete" : `to ${(next / scale).toFixed(digits)}%`;
     return `${t.paused ? "Paused · " : ""}${formatCountdown(wait)} ${destination}`;
   }
 
@@ -5856,8 +5920,7 @@
       f.style.value = template.style || "bar";
       f.color.value = template.color || "#6c7bff";
       f.color2.value = template.color2 || f.color.value;
-      f.units.value = template.units || "auto";
-      f.format.value = resolveFormatForUnits(f.units.value, template.format);
+      loadTimerFormat(template);
       f.ring_thickness.value = template.ring_thickness ?? 10;
       f.ease.value = template.ease || "linear";
       f.tick.value = template.tick ?? 100;
