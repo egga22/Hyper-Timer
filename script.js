@@ -492,7 +492,7 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=20");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=21");
   function canUseWheel() {
     return !!currentUser;
   }
