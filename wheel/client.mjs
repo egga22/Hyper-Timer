@@ -931,6 +931,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     }
   }
   const queued = state.queue.length;
+  const scheduledCountdown = !!run.nextAt && !run.error && !state.terminal;
   const status = run.error || (state.paused
     ? `Playback paused · ${queued} queued`
     : queued ? `Playing queue · ${queued} remaining`
@@ -939,10 +940,10 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     if (view.status.textContent !== status) view.status.textContent = status;
     view.speed.hidden = queued < 2;
     view.continuation.hidden = state.terminal !== 'expired' || !!queued;
-    const waiting = !!run.nextAt && !queued && !run.error && !state.terminal;
+    const waiting = scheduledCountdown && !queued;
     const style = timer.wheel.countdown || 'bar';
-    view.countdown.hidden = !waiting;
-    view.progress.hidden = (!waiting && !queued) || style === 'none';
+    view.countdown.hidden = !scheduledCountdown;
+    view.progress.hidden = (!scheduledCountdown && !queued) || style === 'none';
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
@@ -954,9 +955,9 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
       }
     }
-    if (queued && !run.playing && !view.progress.hidden) {
+    if (!scheduledCountdown && queued && !run.playing && !view.progress.hidden) {
       const { motion } = entryMotion(run, state.queue[0]);
-      paintProgress(view.progress, timer, motion.duration, motion.duration, style);
+      paintProgress(view.progress, timer, motion.duration, state.terminal ? 0 : motion.duration, style);
     }
     if (run.nextAt && !queued && !state.terminal) {
       if (!run.playing && (view.shownAt !== run.nextAt || view.shownConfig !== run.config || view.shownSmooth !== smooth)) {
@@ -965,20 +966,21 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         view.shownSmooth = smooth;
         showWaitingOdds(view, run, smooth);
       }
-      if (waiting && needsWheelClock() && clockOffset === undefined) {
-        view.countdown.textContent = 'Syncing countdown…';
-        view.progress.hidden = true;
-      } else if (waiting) {
-        const remaining = Math.max(0, run.nextAt - now);
-        const caption = 'Next spin in ' + countdownTime(remaining);
-        if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
-        if (!view.progress.hidden) {
-          // Use the same reserved spin end on every device, even after local replay.
-          paintProgress(view.progress, timer, Math.max(1, run.nextAt - state.lastEnd), remaining, style);
-        }
+    }
+    if (scheduledCountdown && needsWheelClock() && clockOffset === undefined) {
+      view.countdown.textContent = 'Syncing countdown…';
+      view.progress.hidden = true;
+    } else if (scheduledCountdown) {
+      const remaining = Math.max(0, run.nextAt - now);
+      const caption = 'Next spin in ' + countdownTime(remaining);
+      if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
+      if (!view.progress.hidden) {
+        // Playback can pause independently of the schedule that queues spins.
+        paintProgress(view.progress, timer, Math.max(1, run.nextAt - state.lastEnd), remaining, style);
       }
     }
   }
+
   if ((playbackAccount(user).reading && !playbackAccount(user).playback) || run.playing || state.paused || document.hidden || !active.length || !queued) return;
   const entry = state.queue[0];
   const appearance = entry.config;
@@ -991,7 +993,9 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
       view.shownAt = null;
       return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused, liveAt, elapsed => {
         const style = timer.wheel.countdown || 'bar';
-        if (!view.progress.hidden) paintProgress(view.progress, timer, motion.duration, motion.duration - elapsed, style);
+        if ((!run.nextAt || run.error || state.terminal) && !view.progress.hidden) {
+          paintProgress(view.progress, timer, motion.duration, motion.duration - elapsed, style);
+        }
       });
     })).then(results => {
       if (run.stored === state && results.some(Boolean)) {

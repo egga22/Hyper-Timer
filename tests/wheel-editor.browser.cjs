@@ -74,6 +74,7 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
+          if (body.label === 'Paused_countdown') return route.fulfill({ json: { earliest: null }, headers });
           matcherCalls.push(body);
           if (route.request().frame().page() !== page) await new Promise(resolve => setTimeout(resolve, 350));
           const { nextAt, interval } = timers[0].wheel;
@@ -442,6 +443,37 @@ const assert = require('node:assert/strict');
     assert.equal(savedStack.layout, 'grid');
     assert.equal(savedStack.items[0].style, 'ring');
     assert.equal(savedStack.items[1].settings.stack.layout, 'horizontal');
+    const pausedTimer = structuredClone(timers[0]);
+    pausedTimer.id = 'paused-letters';
+    pausedTimer.name = 'Paused Letters';
+    Object.assign(pausedTimer.wheel, {
+      label: 'Paused_countdown', interval: 60_000, schedule: '',
+      nextAt: Date.now() - 4000, cutoff: Date.now() + 120_000,
+      countdown: 'letters', countdownSettings: {
+        letters_n: 1, lettersSubanimation: 'bar',
+        lettersSubanimationSettings: { color: '#00ff00' }
+      }
+    });
+    timers.push(pausedTimer);
+    playback[pausedTimer.id] = true;
+    await page.reload();
+    const pausedCard = page.locator('.card[data-display-style="wheel"]').filter({ hasText: 'Paused Letters' });
+    await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).waitFor();
+    const pausedCanvas = pausedCard.locator('.wheel-progress');
+    await pausedCanvas.locator('xpath=self::*[string-length(@data-drawn-text)=1]').waitFor();
+    const firstLetter = await pausedCanvas.getAttribute('data-drawn-text');
+    const pausedDials = pausedCard.locator('.wheel-dial');
+    const getAngles = () => pausedDials.evaluateAll(dials => dials.map(dial => dial.transform.baseVal.getItem(0).angle));
+    const pausedAngles = await getAngles();
+    await pausedCard.locator('.wheel-countdown').getByText(/Next spin in/).waitFor();
+    await page.waitForFunction(letter => {
+      const canvas = document.querySelector('[data-id="paused-letters"] .wheel-progress');
+      if (canvas?.dataset.drawnText === letter) return false;
+      const pixel = canvas?.getContext('2d').getImageData(canvas.width * .05, canvas.height - 12, 1, 1).data;
+      return pixel?.[1] === 255;
+    }, firstLetter);
+    assert.deepEqual(await getAngles(), pausedAngles);
+    assert.equal(await pausedCard.getByText('Playback paused · 1 queued', { exact: true }).count(), 1);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
