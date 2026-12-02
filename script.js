@@ -286,13 +286,21 @@
   }
 
   function handleEscapeForFallback(ev){
-    if (ev.key === "Escape" && fallbackFullscreenCard) {
+    if (ev.key === "Escape" && fallbackFullscreenCard && !$("#castTimerDialog").open) {
       deactivateFallbackFullscreen();
       returnToBoard();
     }
   }
 
   document.addEventListener("keydown", handleEscapeForFallback);
+
+  async function openTimerCast(card) {
+    const active = activeNativeFullscreenElement();
+    if (active === card && !await exitNativeFullscreenIfActive()) return;
+    if (!card.isConnected) return;
+    activateFallbackFullscreen(card);
+    $("#castTimerDialog").showModal();
+  }
 
   const settingsBtn = $("#settingsBtn");
   const settingsDialog = $("#settingsDialog");
@@ -4219,6 +4227,13 @@
       : (t.mode === "datetime" || t.mode === "smart" ? "" : `<button class="action-btn" data-act="pause" title="${t.paused?'Resume':'Pause'}">⏯︎</button>`);
     const fullscreenBtn = `<button class="action-btn" data-act="fullscreen" title="Fullscreen">⛶</button>`;
     actions.innerHTML = `${pauseBtn}${fullscreenBtn}<button class="action-btn" data-act="pin" title="${t.pinned ? "Unpin timer" : "Pin timer"}" aria-label="Pin timer" aria-pressed="${t.pinned === true}"><span class="timer-pin" aria-hidden="true"></span></button><button class="action-btn" data-act="duplicate" title="Duplicate timer" aria-label="Duplicate timer">⧉</button><button class="action-btn" data-act="prestige" title="Prestige">★</button><button class="action-btn" data-act="tplsave" title="Save template">⇪</button><button class="action-btn" data-act="edit" title="Edit">✎</button><button class="action-btn" data-act="delete" title="Delete">🗑</button>`;
+    const castButton = document.createElement("button");
+    castButton.type = "button";
+    castButton.className = "action-btn cast-timer-btn";
+    castButton.textContent = "Cast";
+    castButton.setAttribute("aria-haspopup", "dialog");
+    castButton.addEventListener("click", () => openTimerCast(card));
+    actions.insertBefore(castButton, actions.querySelector('[data-act="fullscreen"]'));
     const fullscreenControls = effectiveFullscreenControls(t);
     actions.querySelectorAll("[data-act]").forEach(button => {
       if (!button.hasAttribute("aria-label")) button.setAttribute("aria-label", button.title);
@@ -5485,6 +5500,16 @@
   $("#pairExit").addEventListener("click", async () => {
     if (document.fullscreenElement === pairStage) await exitNativeFullscreenIfActive();
     if (pairScreen.open) pairScreen.close();
+  });
+  $("#pairCast").addEventListener("click", async () => {
+    if (activeNativeFullscreenElement() === pairStage) {
+      pairNative = false;
+      if (!await exitNativeFullscreenIfActive()) {
+        pairNative = true;
+        return;
+      }
+    }
+    if (pairScreen.open) $("#castTimerDialog").showModal();
   });
   pairScreen.addEventListener("close", () => {
     if (document.fullscreenElement === pairStage) exitNativeFullscreenIfActive();
