@@ -596,7 +596,9 @@
       throw error;
     });
     await wheelLoading;
-    if (editor.open && f.style.value === "wheel") wheelEditor.open(timer, currentUser.id);
+    if (editor.open && f.style.value === "wheel" && canUseWheel()) {
+      wheelEditor.open(timer, currentUser.id, editId ? null : editorSourceTemplate?.wheel, editingTemplate);
+    }
   }
 
   function userCanUseProMode() {
@@ -2969,17 +2971,25 @@
     for (const c of cands){ if (!templates.some(t=>t.name===c)) return c; }
     return `${tpl.style} • ${tpl.units} • ${Math.random().toString(36).slice(2,6)}`;
   }
-  function saveTemplateFromTimer(t){
-    if (t.style === "wheel") return;
+  async function saveTemplateFromTimer(t){
+    if (t.style === "wheel" && (!canUseWheel() || !t.wheel)) return;
     if (t.style === "pro" && !userCanUseProMode()) {
       alert("Pro Mode templates require Beta Tester or higher accounts.");
       return;
     }
     if (t.style === "pro") ensureProSplitState(t);
     const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, format: resolveFormatForUnits(t.units, t.format),
+      awakeFullscreen:t.awakeFullscreen, awakeBoard:t.awakeBoard, fullscreenPlacement:t.fullscreenPlacement,
+      fullscreenText:t.fullscreenText, fullscreenControls:t.fullscreenControls,
       ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n, lettersSubanimation: normalizeSubanimation(t.lettersSubanimation),
       lettersSubanimationSettings: t.lettersSubanimationSettings,
       triggers:t.triggers, doneSoundDataUrl:t.doneSoundDataUrl, doneTts:t.doneTts, name: pickTemplateName(t) };
+    if (t.style === "wheel") {
+      const account = currentUser.id;
+      const client = wheelClient ?? await import("./wheel/client.mjs");
+      if (currentUser?.id !== account || !canUseWheel()) return;
+      tpl.wheel = client.templateFromTimer(t, account);
+    }
     if (t.style === "pro"){
       tpl.splitStyles = [...(t.splitStyles||PRO_SPLIT_STYLES)];
       tpl.splitSettings = t.splitSettings ? JSON.parse(JSON.stringify(t.splitSettings)) : null;
@@ -2994,8 +3004,16 @@
       const row=document.createElement("div"); row.className="template-item";
       const meta=`<div class='note'>${escapeHtml(tpl.style)} • ${escapeHtml(tpl.units)} • ${(tpl.triggers?.length||0)} trig</div>`;
       row.innerHTML=`<div style='display:flex;justify-content:space-between;gap:8px;align-items:center'><div>${escapeHtml(tpl.name)}</div><div><button class='btn' data-act='use'>Use</button> <button class='btn' data-act='edit'>Edit</button> <button class='btn' data-act='del'>Delete</button></div></div>${meta}`;
-      row.querySelector("[data-act='use']").addEventListener("click", (e)=>{ e.stopPropagation(); openEditor(null, tpl); });
+      row.querySelector("[data-act='use']").addEventListener("click", (e)=>{
+        e.stopPropagation();
+        if (tpl.style === "wheel") $("#templateLibrary").close();
+        openEditor(null, tpl);
+      });
       row.querySelector("[data-act='edit']").addEventListener("click", (e)=>{ e.stopPropagation(); openEditor(null, tpl, true); $("#dialogTitle").textContent = "Edit Template"; });
+      if (tpl.style === "wheel" && !canUseWheel()) {
+        for (const action of ["use", "edit"]) row.querySelector(`[data-act="${action}"]`).disabled = true;
+        row.title = "Wheel templates require Owner or Beta Tester access.";
+      }
       row.querySelector("[data-act='del']").addEventListener("click", (e)=>{ e.stopPropagation(); if(confirm("Delete template '"+tpl.name+"'?")){ templates = templates.filter(x=>x.id!==tpl.id); saveTemplates(); openTemplateMenu(); } });
       row.dataset.templateId = tpl.id;
       const handle = Object.assign(document.createElement("button"), { type: "button",
@@ -3139,7 +3157,7 @@
     const color2Row = document.getElementById('color2Field');
     const styleVal = f.style ? f.style.value : 'bar';
     const experimental = f.style.querySelector('option[value="wheel"]');
-    const wheelAllowed = canUseWheel() && !editingTemplate;
+    const wheelAllowed = canUseWheel();
     experimental.hidden = experimental.disabled = !wheelAllowed;
     const wheelSelected = styleVal === "wheel";
     $("#wheelEditor").hidden = !wheelSelected || !wheelAllowed;
@@ -3263,6 +3281,13 @@
   const wheelCountdownPicker = $("#wheelCountdown");
   const wheelCountdownEditor = createSubanimationEditor($("#wheelCountdownOptions"), wheelCountdownPicker, true);
   const lettersSubanimationEditor = createSubanimationEditor($("#lettersSubanimationOptions"), f.lettersSubanimation);
+  function loadWheelCountdown(settings) {
+    wheelCountdownPicker.value = settings?.countdown || "bar";
+    if (!wheelCountdownPicker.value) wheelCountdownPicker.value = "bar";
+    wheelCountdownEditor.load(settings?.countdownSettings, {
+      color: f.color.value, color2: f.color2.value, lettersSubanimation: settings ? "none" : "bar"
+    });
+  }
 
   let hasTimerFullscreenOverride = false;
 
@@ -3271,9 +3296,10 @@
   }
 
   function openEditor(id=null, template=null, editTemplate=false){
+    if (template?.style === "wheel" && !canUseWheel()) return;
     delete $("#wheelEditor").dataset.open;
     const wheelOption = f.style.querySelector('option[value="wheel"]');
-    wheelOption.hidden = wheelOption.disabled = !canUseWheel() || editTemplate;
+    wheelOption.hidden = wheelOption.disabled = !canUseWheel();
     editorSourceTemplate = template || templates.find(item => item.id === timers.find(timer => timer.id === id)?.sourceTemplateId);
     editingTemplate = editTemplate;
     editor.classList.toggle("editing-template", editTemplate);
@@ -3300,6 +3326,7 @@
     const draft = id ? timers.find(x=>x.id===id) : {
       id: uid("t_"), name:"", mode:"duration", style: draftStyle, color: template?.color || "#6c7bff",
       color2: template?.color2 || template?.color || "#6c7bff",
+      wheel: template?.wheel,
       awakeFullscreen: template?.awakeFullscreen,
       awakeBoard: template?.awakeBoard,
       fullscreenPlacement: template?.fullscreenPlacement,
@@ -3340,11 +3367,7 @@
       color: f.color.value, color2: f.color2.value, ring_thickness: Math.min(5, +f.ring_thickness.value),
       mb_bars: draft.mb_bars, mb_ticks: draft.mb_ticks
     });
-    wheelCountdownPicker.value = draft.wheel?.countdown || "bar";
-    if (!wheelCountdownPicker.value) wheelCountdownPicker.value = "bar";
-    wheelCountdownEditor.load(draft.wheel?.countdownSettings, {
-      color: f.color.value, color2: f.color2.value, lettersSubanimation: draft.wheel ? "none" : "bar"
-    });
+    loadWheelCountdown(draft.wheel);
     if (f.style) {
       lastStyleSelection = f.style.value;
       if (!userCanUseProMode() && f.style.value === "pro") {
@@ -3786,12 +3809,18 @@
   // --- END: Authentication and Sync Functions ---
 
   async function saveEditorTemplate(update = false) {
-    if (f.style.value === "wheel") { $("#wheelEditorStatus").textContent = "Save Wheel as a timer."; return; }
+    const isWheel = f.style.value === "wheel";
+    let wheel;
+    if (isWheel) {
+      if (!canUseWheel() || !wheelEditor) return;
+      try { wheel = wheelEditor.template(wheelCountdownEditor.read()); }
+      catch (error) { $("#wheelEditorStatus").textContent = error.message; return; }
+    }
     const existingTimer = timers.find(timer => timer.id === editId);
     const source = editingTemplate ? editorSourceTemplate : existingTimer || editorSourceTemplate;
-    const triggers = await collectTrEntries(new Map((source?.triggers || []).map(trigger => [trigger.id, trigger])));
-    let sound = source?.doneSoundDataUrl || null;
-    if (f.doneSound.files[0]) {
+    const triggers = isWheel ? [] : await collectTrEntries(new Map((source?.triggers || []).map(trigger => [trigger.id, trigger])));
+    let sound = isWheel ? null : source?.doneSoundDataUrl || null;
+    if (!isWheel && f.doneSound.files[0]) {
       sound = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);
@@ -3816,7 +3845,7 @@
       lettersSubanimationSettings: lettersSubanimationEditor.read(),
       letters_n: (f.letters_n && f.letters_n.value) ? Math.max(1, Math.min(7, +f.letters_n.value)) : null,
       mb_ticks: f.mb_ticks.value? Math.max(8, Math.min(40, +f.mb_ticks.value)) : null,
-      triggers, doneSoundDataUrl:sound, doneTts: f.doneTts.value||""
+      wheel, triggers, doneSoundDataUrl:sound, doneTts: isWheel ? "" : f.doneTts.value
     };
     if (tpl.style === "pro" && !userCanUseProMode()) {
       toggleProAccessNotice(true);
@@ -3912,6 +3941,7 @@
           awakeFullscreen: $("#timerAwakeFullscreen").value, awakeBoard: $("#timerAwakeBoard").checked,
           wheel, triggers: [], loopConfig: null, completed: false, paused: false
         };
+        if (editorSourceTemplate?.style === "wheel") record.sourceTemplateId = editorSourceTemplate.id;
         const index = timers.findIndex(timer => timer.id === record.id);
         if (index < 0) timers.push(record);
         else timers[index] = record;
@@ -4243,7 +4273,8 @@
     const big = makeBig(t);
 
     if (displayStyle === "wheel") {
-      for (const action of ["prestige", "tplsave"]) actions.querySelector(`[data-act="${action}"]`)?.remove();
+      actions.querySelector('[data-act="prestige"]')?.remove();
+      if (!canUseWheel()) actions.querySelector('[data-act="tplsave"]')?.remove();
       if (canUseWheel()) {
         if (wheelClient) wheelClient.attachWheel(card, () => openEditor(t.id));
         else import("./wheel/client.mjs").then(client => {
@@ -4403,7 +4434,8 @@
         doPrestige(t);
         await updateAndSaveTimers();
       } else if (act==="tplsave"){
-        saveTemplateFromTimer(t);
+        try { await saveTemplateFromTimer(t); }
+        catch (error) { alert(error.message); }
       }
     });
 
@@ -5475,16 +5507,26 @@
   });
   function describeTemplateApply() {
     const template = templates.find(item => item.id === templatePicker.value);
+    const isWheel = f.style.value === "wheel";
+    const wheelTemplate = template?.style === "wheel";
+    const alerts = applyDialog.querySelector('[value="alerts"]');
+    alerts.disabled = isWheel || wheelTemplate;
+    if (alerts.disabled) alerts.checked = false;
     const groups = templateGroups();
-    const restricted = groups.includes("appearance") && template?.style === "pro" && !userCanUseProMode();
-    $("#templateApplySave").disabled = !template || !groups.length || restricted;
-    $("#templateApplySummary").textContent = restricted ? "This animation requires Beta Tester access or higher."
+    const restricted = wheelTemplate && !canUseWheel() ||
+      groups.includes("appearance") && template?.style === "pro" && !userCanUseProMode();
+    const crossWheel = groups.includes("appearance") && isWheel !== wheelTemplate;
+    $("#templateApplySave").disabled = !template || !groups.length || restricted || crossWheel;
+    $("#templateApplySummary").textContent = restricted ? "Your account does not have access to this animation."
+      : crossWheel ? (wheelTemplate ? "Use this Wheel template from the template library to create a Wheel timer."
+        : "Choose a Wheel template to apply appearance settings to this timer.")
+      : isWheel && wheelTemplate ? "The Gmail label, forecast, cutoff, and spin schedule stay as set in the editor."
       : "Timing fields stay as set in the editor. Save the timer to apply these changes.";
   }
   applyDialog.addEventListener("change", describeTemplateApply);
   $("#templateApplySave").addEventListener("click", () => {
     const template = templates.find(item => item.id === templatePicker.value);
-    if (!template) return;
+    if (!template || $("#templateApplySave").disabled) return;
     const groups = templateGroups();
     if (groups.includes("appearance")) {
       templateAppearanceSource = template;
@@ -5503,6 +5545,10 @@
         color: f.color.value, color2: f.color2.value, ring_thickness: Math.min(5, +f.ring_thickness.value),
         mb_bars: template.mb_bars, mb_ticks: template.mb_ticks
       });
+      if (template.style === "wheel") {
+        wheelEditor?.loadAppearance(template.wheel);
+        loadWheelCountdown(template.wheel);
+      }
       f.style.dispatchEvent(new Event("change"));
       f.units.dispatchEvent(new Event("change"));
     }

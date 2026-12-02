@@ -181,8 +181,9 @@
         </div>
       </details>
       <div id="wheelEditor" hidden>
-        <details open>
+        <details id="wheelTriggerSettings" open>
           <summary>Wheel end trigger</summary>
+          <p id="wheelTemplateLabelNote" hidden>Choose a Gmail label for this timer.</p>
           <p id="wheelGmailStatus" role="status"></p>
           <button type="button" class="btn" id="wheelConnect">Connect Gmail</button>
           <button type="button" class="btn" id="wheelRefreshLabels">Refresh labels</button>
@@ -203,7 +204,7 @@
           <div class="field"><label for="wheelInterval">Default interval in seconds</label><input id="wheelInterval" type="number" step=".001" min=".001" value="3600"></div>
           <div class="field"><label for="wheelSchedule">Weekly rules (optional)</label><textarea id="wheelSchedule" rows="4" placeholder="Mon-Fri 10:00–16:00 / 3600&#10;Mon-Fri 16:00–19:00 / 1800"></textarea></div>
           <div class="note">Use one line per rule. Days are Mon through Sun. Use “Mon 10:00” for a single weekly spin. Times outside the listed windows are quiet. Weekly rules keep the UTC offset from when you save them.</div>
-          <label><input id="wheelTemporary" type="checkbox"> Make this a temporary schedule edit</label>
+          <label id="wheelTemporarySetting"><input id="wheelTemporary" type="checkbox"> Make this a temporary schedule edit</label>
           <button type="button" class="btn" id="wheelRevert">Restore original schedule</button>
         </details>
         <details>
