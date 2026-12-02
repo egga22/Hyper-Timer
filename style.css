@@ -98,6 +98,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .dialog-body{padding:12px 14px; display:grid; gap:10px; overflow-x:hidden}
 .settings-body{gap:16px;}
 .settings-section{display:grid; gap:12px;}
+#settingsAgentSection[hidden], #settingsAgentNew[hidden]{display:none}
 .settings-actions{display:flex; gap:10px; flex-wrap:wrap; align-items:center;}
 .settings-summary{display:grid; gap:4px;}
 .settings-value{font-weight:700;}

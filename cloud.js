@@ -53,6 +53,11 @@
     resetPassword: (token, newPassword) =>
       request('/auth/reset-password', { method: 'POST', body: { token, newPassword }, anonymous: true }),
     signup: (email, password) => request('/auth/sign-up/email', { method: 'POST', body: { name: email, email, password } }),
+    agentConnections: body => request('/api/mcp/keys', body ? { method: 'POST', body } : {}),
+    async boardRevisionChanged() {
+      const result = await request('/account?revisionOnly=true', { signal: AbortSignal.timeout(8000) });
+      return result.revision !== revision;
+    },
     async account() { const data = await request('/account'); revision = data.revision; return data; },
     patch(body) {
       const operation = writes.then(async () => {

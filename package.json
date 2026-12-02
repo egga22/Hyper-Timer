@@ -10,13 +10,15 @@
     "migration:verify": "node backend/migrate.mjs verify"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@neon/functions": "0.11.0",
     "better-auth": "1.7.25",
     "hono": "^4.11.0",
     "ipaddr.js": "^2.5.0",
     "jose": "6.2.17",
     "pg": "^8.16.3",
-    "saxes": "^6.0.0"
+    "saxes": "^6.0.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "esbuild": "0.28.1",

@@ -7,7 +7,7 @@
 <meta name="description" content="Create, customize, save, and sync visual countdown timers with flexible animations, templates, and reminders.">
 <meta name="theme-color" content="#0b0c10">
 <meta name="color-scheme" content="dark">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 <meta name="monetag" content="4e9d8a6d19bcad979780de872b343dd3">
 </head>
 <body>
@@ -549,6 +549,33 @@
           </div>
           <div id="settingsFactorBackup" hidden><p>Save these single-use backup codes somewhere safe. Each can sign you in if you lose your authenticator.</p><pre id="settingsFactorCodes"></pre></div>
         </details>
+        <details class="settings-section" id="settingsAgentSection" hidden>
+          <summary>Agent connections</summary>
+          <p class="note">Create a separate key for each agent or ChatGPT plugin. Keys expire after 90 days.</p>
+          <div class="field">
+            <label for="settingsAgentUrl">MCP server URL</label>
+            <input id="settingsAgentUrl" type="url" readonly>
+          </div>
+          <div class="field">
+            <label for="settingsAgentLabel">Connection name</label>
+            <input id="settingsAgentLabel" type="text" maxlength="60" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="settingsAgentScope">Permissions</label>
+            <select id="settingsAgentScope">
+              <option value="timers:read">View timers</option>
+              <option value="timers:write">View, create, and update timers</option>
+            </select>
+          </div>
+          <button class="btn" type="button" id="settingsAgentCreate">Create connection key</button>
+          <div class="field" id="settingsAgentNew" hidden>
+            <label for="settingsAgentKey">Copy this key now. It is shown once.</label>
+            <input id="settingsAgentKey" type="text" readonly autocomplete="off" spellcheck="false">
+            <button class="btn" type="button" id="settingsAgentCopy">Copy connection key</button>
+          </div>
+          <div id="settingsAgentKeys"></div>
+          <p class="note" id="settingsAgentStatus" role="status" aria-live="polite"></p>
+        </details>
         <div class="settings-role invisible" id="settingsRoleDisplay"></div>
         <div class="settings-section invisible" id="settingsLoopsSection">
           <div class="settings-summary">
@@ -753,7 +780,7 @@
 </dialog>
 
 <script src="cloud-config.js" defer></script>
-<script src="cloud.js?v=14" defer></script>
-<script src="script.js?v=17" defer></script>
+<script src="cloud.js?v=15" defer></script>
+<script src="script.js?v=18" defer></script>
 </body>
 </html>

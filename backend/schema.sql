@@ -51,3 +51,28 @@ CREATE TABLE IF NOT EXISTS wheel_gmail_label_cache (
   dates jsonb NOT NULL,
   PRIMARY KEY (user_id, label_id)
 );
+
+CREATE TABLE IF NOT EXISTS timer_mcp_keys (
+  id text NOT NULL UNIQUE,
+  key_hash text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES timer_accounts(user_id) ON DELETE CASCADE,
+  label text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('timers:read', 'timers:write')),
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS timer_mcp_keys_user_id ON timer_mcp_keys (user_id);
+
+CREATE TABLE IF NOT EXISTS timer_mcp_oauth_grants (
+  code_hash text PRIMARY KEY,
+  key_hash text NOT NULL REFERENCES timer_mcp_keys(key_hash) ON DELETE CASCADE,
+  client_id text NOT NULL,
+  redirect_uri text NOT NULL,
+  scope text NOT NULL,
+  code_challenge text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  access_hash text UNIQUE,
+  access_expires_at timestamptz,
+  refresh_hash text UNIQUE,
+  refresh_expires_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS timer_mcp_oauth_grants_key ON timer_mcp_oauth_grants (key_hash);
