@@ -12,7 +12,7 @@ const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
   : n > .99999999 && n < 1 ? '>99.999999%' : `${+(n * 100).toPrecision(5)}%`;
 const dateInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 
-async function gmail(action, body) {
+async function wheelRequest(action, body) {
   if (!window.HyperTimerCloud?.configured) throw new Error('The cloud service is unavailable.');
   return window.HyperTimerCloud.wheel(action, body);
 }
@@ -24,7 +24,7 @@ async function connectGmail() {
   const popup = window.open('about:blank', name);
   if (!popup) throw new Error('Allow popups for Hyper Timer and try again.');
   try {
-    const connection = await gmail('connect?state=' + state, {});
+    const connection = await wheelRequest('connect?state=' + state, {});
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = connection.bind;
@@ -204,8 +204,13 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const model = templateDefaults?.forecast === forecastValue
     ? shiftForecast(templateDefaults.model, now - templateDefaults.referenceTime) : JSON.parse(forecastValue);
   const forecast = compileForecast(model);
-  const label = field('Label').value;
-  if (!preview && !label) throw new Error('Connect Gmail and choose a label.');
+  const rssSelected = field('TriggerType').value === 'rss';
+  const label = rssSelected ? '' : field('Label').value;
+  const feed = rssSelected ? readFeedSettings() : null;
+  if (!preview && !feed && !label) throw new Error('Connect Gmail and choose a label.');
+  const sameTrigger = feed ? settings?.rss?.url === feed.url && settings.rss.title === feed.title
+    : settings && !settings.rss && settings.label === label;
+  const rss = sameTrigger && feed ? settings.rss : feed;
   const animation = {
     duration: Math.round(+field('Duration').value * 1000), mode: field('DurationMode').value,
     minDegrees: +field('MinDegrees').value, maxDegrees: +field('MaxDegrees').value
@@ -223,18 +228,28 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const example = planOutcome(initial, minimums, count, false);
   planMotion(example, animation);
   return {
-    anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label,
-    count, total, nextAt: first, startedAt: settings?.label === label ? settings.startedAt : now,
+    anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label, rss,
+    count, total, nextAt: first, startedAt: sameTrigger ? settings.startedAt : now,
     lastAt: Math.max(previousStart, forecast.start), lastEnd: Math.max(previousEnd, forecast.start),
     countdown: field('Countdown').value
   };
 }
 
+function readFeedSettings() {
+  const url = URL.parse(field('RssUrl').value.trim());
+  if (!url || url.protocol !== 'https:' || url.port || url.username || url.password) {
+    throw new Error('Enter a public HTTPS feed URL without credentials or a custom port.');
+  }
+  url.hash = '';
+  return { url: url.href, title: field('RssTitle').value.trim() };
+}
+
 function makeWheelTemplate(config) {
-  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings } = config;
+  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings, rss } = config;
   return {
     referenceTime: startedAt, cutoffAfter: cutoff - startedAt, model, interval, schedule,
-    animation, colors, minimums, countdown, countdownSettings
+    animation, colors, minimums, countdown, countdownSettings,
+    rss: rss ? { url: rss.url, title: rss.title } : null
   };
 }
 
@@ -248,11 +263,12 @@ export function setupEditor() {
   let owner;
   let templateDefaults;
   let templateReference;
+  let isTemplateEditor;
   let labelLoad = 0;
   async function loadLabels(selected = field('Label').value || editing?.wheel?.label) {
     const call = ++labelLoad;
     try {
-      const data = await gmail('labels');
+      const data = await wheelRequest('labels');
       if (call !== labelLoad) return;
       field('Label').replaceChildren(new Option('Choose a label', ''), ...data.labels.map(label => new Option(label.name, label.id)));
       field('Label').value = selected || '';
@@ -272,13 +288,38 @@ export function setupEditor() {
     catch (error) { field('GmailStatus').textContent = error.message; }
   };
   field('RefreshLabels').onclick = () => loadLabels();
+  function updateTrigger() {
+    const rss = field('TriggerType').value === 'rss';
+    field('GmailSettings').hidden = rss;
+    field('RssSettings').hidden = !rss;
+    if (!rss && !isTemplateEditor && !field('Label').options.length) void loadLabels(editing?.wheel?.label);
+  }
+  field('TriggerType').onchange = updateTrigger;
+  field('TestFeed').onclick = async () => {
+    const button = field('TestFeed');
+    const status = field('RssStatus');
+    const list = field('RssMatches');
+    button.disabled = true;
+    list.replaceChildren();
+    status.textContent = 'Checking the feed…';
+    try {
+      const { matches } = await wheelRequest('rss/test', readFeedSettings());
+      list.replaceChildren(...matches.map(match => {
+        const item = document.createElement('li');
+        item.textContent = match.title || 'Untitled entry';
+        return item;
+      }));
+      status.textContent = matches.length ? 'Matching entries currently in the feed' : 'The feed works. No current entries match.';
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
   field('Disconnect').onclick = async () => {
-    try { await gmail('disconnect', {}); await loadLabels(); }
+    try { await wheelRequest('disconnect', {}); await loadLabels(); }
     catch (error) { field('GmailStatus').textContent = error.message; }
   };
   field('TestLabel').onclick = async () => {
     try {
-      const { matches } = await gmail('test', { label: field('Label').value });
+      const { matches } = await wheelRequest('test', { label: field('Label').value });
       field('Matches').replaceChildren(...matches.map(match => {
         const item = document.createElement('li');
         item.textContent = `${match.from} · ${match.subject} · ${new Date(match.at).toLocaleString()}`;
@@ -342,6 +383,7 @@ export function setupEditor() {
     open(timer, userId, template, editingTemplate) {
       editing = timer;
       owner = userId;
+      isTemplateEditor = editingTemplate;
       const settings = timer?.wheel || template;
       const now = Date.now();
       const cutoff = template ? Math.ceil((now + template.cutoffAfter) / 1000) * 1000 : settings?.cutoff;
@@ -362,10 +404,15 @@ export function setupEditor() {
       delete field('Temporary').dataset.revert;
       field('Revert').hidden = !settings?.original;
       field('Matches').replaceChildren();
-      field('Label').replaceChildren(new Option('Choose a label', ''));
+      field('Label').replaceChildren();
       field('TemplateLabelNote').hidden = !template;
-      if (editingTemplate) ++labelLoad;
-      else void loadLabels(timer?.wheel?.label);
+      ++labelLoad;
+      field('TriggerType').value = settings?.rss ? 'rss' : 'gmail';
+      field('RssUrl').value = settings?.rss?.url || '';
+      field('RssTitle').value = settings?.rss?.title || '';
+      field('RssStatus').textContent = '';
+      field('RssMatches').replaceChildren();
+      updateTrigger();
     },
     loadAppearance,
     template(countdownSettings) {
@@ -373,7 +420,12 @@ export function setupEditor() {
     },
     async save(timer, id) {
       const config = readEditor(timer, false, { templateDefaults });
-      await gmail('validate', { label: config.label });
+      if (config.rss) {
+        if (!Array.isArray(config.rss.baseline)) {
+          const { baseline } = await wheelRequest('rss/validate', config.rss);
+          config.rss.baseline = baseline;
+        }
+      } else await wheelRequest('validate', { label: config.label });
       const originalMinimums = timer?.wheel?.minimums;
       if (!originalMinimums) {
         localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
@@ -413,9 +465,11 @@ function getRun(timer, user) {
     config = { ...original, minimums: override, ...planned };
   }
   const stored = run.stored;
-  if (stored?.startedAt !== config.startedAt || stored?.label !== config.label) {
+  if (stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
+      stored?.rssUrl !== config.rss?.url || stored?.rssTitle !== config.rss?.title) {
     run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused: stored?.paused === true,
-      angles: stored?.angles, lastAt: config.lastAt, lastEnd: config.lastEnd };
+      angles: stored?.angles, lastAt: config.lastAt, lastEnd: config.lastEnd,
+      rssUrl: config.rss?.url, rssTitle: config.rss?.title };
   } else if (stored?.terminal === 'expired' && config.cutoff > stored.cutoff) {
     delete stored.terminal;
     delete stored.finalQueued;
@@ -439,10 +493,17 @@ async function collectDue(run, now) {
   const config = run.config;
   run.pending = true;
   try {
-    const { earliest } = await gmail('matches', { label: config.label, since: config.startedAt, cutoff: config.cutoff });
+    const range = { since: config.startedAt, cutoff: config.cutoff };
+    let earliest = run.stored.rssMatchAt ?? null;
+    if (config.rss && earliest === null) {
+      ({ earliest } = await wheelRequest('rss/matches', { ...config.rss, ...range }));
+    } else if (!config.rss) {
+      ({ earliest } = await wheelRequest('matches', { label: config.label, ...range }));
+    }
     if (run.config !== config) return;
     run.error = '';
     const state = run.stored;
+    if (config.rss && earliest !== null) state.rssMatchAt = earliest;
     // Queue a bounded number at a time so restoring an old timer cannot block
     // the browser while processing a long run of near-continuous spins.
     let processed = 0;

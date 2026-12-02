@@ -24,7 +24,7 @@ function unseal(value, key, userId) {
   return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
 }
 
-function isWheelRole(role) {
+export function isWheelRole(role) {
   return typeof role === 'string' && ['owner', 'beta tester'].includes(role.trim().toLowerCase());
 }
 
