@@ -55,6 +55,10 @@ const assert = require('node:assert/strict');
     await page.locator('#f_style').selectOption('wheel');
     await page.locator('#wheelLabel option[value="Label_1"]').waitFor({ state: 'attached' });
     await page.locator('#wheelLabel').selectOption('Label_1');
+    const wheelStyles = await page.locator('#wheelCountdown option').evaluateAll(options => options.map(option => option.value));
+    assert.deepEqual(wheelStyles, ['bar', 'ring', 'pie', 'multibar', 'letters', 'color', 'pro', 'none']);
+    const letterStyles = await page.locator('#f_lettersSubanimation option').evaluateAll(options => options.map(option => option.value));
+    assert.deepEqual(letterStyles, ['bar', 'ring', 'pie', 'multibar', 'color', 'pro', 'none']);
     await page.locator('#wheelInterval').fill('2');
     await page.locator('#wheelForecast').fill(JSON.stringify({
       version: 1, start: new Date(Date.now() - 10000).toISOString(), intervals: [], tailRatePerHour: 300
@@ -67,6 +71,11 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => document.querySelector('#wheelEditorStatus').textContent.includes('First spin'));
     await page.locator('#saveBtn').click();
     await page.locator('.card[data-display-style="wheel"] svg').first().waitFor();
+    const countdown = page.locator('.card[data-display-style="wheel"] .wheel-countdown');
+    assert.match(await countdown.textContent(), /^Next spin in \d+:\d+:\d+$/);
+    const bar = page.locator('.card[data-display-style="wheel"] .wheel-progress');
+    assert.equal((await bar.boundingBox()).height, 16);
+    assert.ok(await bar.evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0));
     await page.waitForFunction(() => !!document.querySelector('.card[data-display-style=wheel] .wheel-stack g[transform]'));
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
