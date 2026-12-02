@@ -527,23 +527,48 @@ const runs = new Map();
 
 let clockOffset;
 let nextClockCheck = 0;
-let initialClockPending = false;
+let checkingClock = false;
+
+function needsWheelClock() {
+  return navigator.onLine && window.HyperTimerCloud?.configured;
+}
 
 function wheelNow() {
   const now = performance.now();
-  if (now >= nextClockCheck && window.HyperTimerCloud?.configured && window.HyperTimerCloud.wheelClock) {
-    nextClockCheck = now + 60_000;
-    initialClockPending = clockOffset === undefined;
-    window.HyperTimerCloud.wheelClock().then(({ now: serverNow }) => {
-      const received = performance.now();
-      if (Number.isFinite(serverNow) && received - now < 2000) {
-        clockOffset = serverNow - (now + received) / 2;
-      }
-    }).catch(() => {}).finally(() => { initialClockPending = false; });
-  }
+  if (!checkingClock && now >= nextClockCheck && needsWheelClock()) void calibrateWheelClock();
   return clockOffset === undefined ? Date.now() : now + clockOffset;
 }
 
+async function calibrateWheelClock() {
+  checkingClock = true;
+  let fastest = 750;
+  for (let sample = 0; sample < 3; sample++) {
+    const sent = performance.now();
+    try {
+      const { now: serverNow } = await window.HyperTimerCloud.wheelClock();
+      const received = performance.now();
+      const roundTrip = received - sent;
+      if (Number.isFinite(serverNow) && roundTrip < fastest) {
+        fastest = roundTrip;
+        clockOffset = serverNow - (sent + received) / 2;
+      }
+      if (fastest < 100) break;
+    } catch {
+      break;
+    }
+  }
+  checkingClock = false;
+  nextClockCheck = performance.now() + (fastest < 750 ? 60_000 : 500);
+}
+
+function refreshWheelClock() {
+  nextClockCheck = 0;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshWheelClock();
+});
+window.addEventListener('online', refreshWheelClock);
 
 function getRun(timer, user) {
   const id = `hyperTimer_wheel_${user}_${profileKey()}_${timer.id}`;
@@ -624,7 +649,7 @@ function saveRun(run) {
 }
 
 async function collectDue(run, now) {
-  if (initialClockPending || run.pending || run.stored.terminal || run.retryAt > now ||
+  if ((needsWheelClock() && clockOffset === undefined) || run.pending || run.stored.terminal || run.retryAt > now ||
       now < Math.min(run.nextAt ?? Infinity, run.config.cutoff)) return;
   const config = run.config;
   run.pending = true;
@@ -873,15 +898,16 @@ export function updateWheels(cards, timer, user, paintProgress) {
         view.shownAt = run.nextAt;
         view.shownConfig = run.config;
       }
-      if (waiting) {
+      if (waiting && needsWheelClock() && clockOffset === undefined) {
+        view.countdown.textContent = 'Syncing countdown…';
+        view.progress.hidden = true;
+      } else if (waiting) {
         const remaining = Math.max(0, run.nextAt - now);
         const caption = 'Next spin in ' + countdownTime(remaining);
         if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
         if (!view.progress.hidden) {
-          // Keep the reserved time for forecast validation, but start the
-          // visible countdown when playback actually hands off.
-          const countdownStart = state.lastEntry?.finishedAt ?? state.lastEnd;
-          paintProgress(view.progress, timer, Math.max(1, run.nextAt - countdownStart), remaining, style);
+          // Use the same reserved spin end on every device, even after local replay.
+          paintProgress(view.progress, timer, Math.max(1, run.nextAt - state.lastEnd), remaining, style);
         }
       }
     }

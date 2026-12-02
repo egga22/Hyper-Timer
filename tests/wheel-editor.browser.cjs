@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
     const page = await browser.newPage({ serviceWorkers: 'block' });
     const errors = [];
     const matcherCalls = [];
+    const clockAttempts = new WeakMap();
     const rssCalls = [];
     const playback = {};
     let role = 'Owner';
@@ -41,7 +42,13 @@ const assert = require('node:assert/strict');
         };
         const method = route.request().method();
         if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
-        if (url.pathname === '/health') return route.fulfill({ json: { now: Date.now() }, headers });
+        if (url.pathname === '/health') {
+          const device = route.request().frame().page();
+          const attempts = (clockAttempts.get(device) || 0) + 1;
+          clockAttempts.set(device, attempts);
+          if (device !== page && attempts === 1) return route.fulfill({ status: 503, headers });
+          return route.fulfill({ json: { now: Date.now() }, headers });
+        }
         if (url.pathname === '/account') {
           if (method === 'PATCH') timers = route.request().postDataJSON().timers || timers;
           return route.fulfill({ json: { _id: 'owner', email: 'owner@example.test', Role: role, timers, revision: '1' }, headers });
@@ -130,7 +137,10 @@ const assert = require('node:assert/strict');
     await phone.goto('https://hypertimer.test');
     const phoneAngles = () => phone.locator('.card[data-display-style=wheel] .wheel-dial')
       .evaluateAll(nodes => nodes.map(node => node.transform.baseVal.getItem(0).angle));
-    await phone.locator('.card[data-display-style=wheel] .wheel-countdown').waitFor();
+    const phoneCountdown = phone.locator('.card[data-display-style=wheel] .wheel-countdown');
+    await phoneCountdown.getByText('Syncing countdown…', { exact: true }).waitFor();
+    await phoneCountdown.getByText(/^Next spin in /).waitFor();
+    assert.ok(clockAttempts.get(phone) >= 2);
     assert.deepEqual(await phoneAngles(), initial);
 
     await Promise.all([page, phone].map(device =>
