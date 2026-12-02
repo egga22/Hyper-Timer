@@ -1,0 +1,93 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hyper-timer",
+  "version": "1.0.0",
+  "description": "View, create, and update timers on your Hyper-Timer board.",
+  "homepage": "https://hyper-timer.pages.dev/",
+  "repository": "https://github.com/egga22/Hyper-Timer",
+  "keywords": [
+    "timers",
+    "countdown",
+    "focus",
+    "productivity"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Hyper-Timer",
+        "shortDescription": "Manage your timers",
+        "longDescription": "View your cloud timers, start countdowns, and update timer names and deadlines. Connect your Hyper-Timer account to work with your own board. A timer running on your board does not schedule a ChatGPT notification.",
+        "category": "Productivity",
+        "capabilities": [
+          "View timers",
+          "Start countdowns",
+          "Edit timers"
+        ],
+        "websiteURL": "https://hyper-timer.pages.dev/",
+        "supportURL": "https://github.com/egga22/Hyper-Timer/issues",
+        "defaultPrompt": [
+          "List my Hyper-Timer timers.",
+          "Start a 25-minute focus timer in Hyper-Timer.",
+          "Pin my Focus timer in Hyper-Timer."
+        ],
+        "brandColor": "#5357d6",
+        "composerIcon": "./assets/timer.png",
+        "logo": "./assets/timer.png"
+      },
+      "review": {
+        "commerce": false,
+        "test_cases": {
+          "positive": [
+            {
+              "description": "List the connected board",
+              "prompt": "List my Hyper-Timer timers.",
+              "tools_triggered": "list_timers",
+              "expected_behavior": "Shows only the timers in the connected test account."
+            },
+            {
+              "description": "Read timer details",
+              "prompt": "When does my Focus timer end?",
+              "tools_triggered": "list_timers, get_timer",
+              "expected_behavior": "Returns the deadline on the Focus timer if present."
+            },
+            {
+              "description": "Start a duration timer",
+              "prompt": "Start a fresh 25-minute timer called Focus.",
+              "tools_triggered": "create_timer",
+              "expected_behavior": "Adds one running duration timer named Focus with 1,500 seconds at creation."
+            },
+            {
+              "description": "Create a deadline timer",
+              "prompt": "Create a timer called Tomorrow at 5 PM ending tomorrow at 5 PM Chicago time.",
+              "tools_triggered": "create_timer",
+              "expected_behavior": "Adds a deadline countdown with the specified time zone."
+            },
+            {
+              "description": "Update a timer",
+              "prompt": "Rename my Focus timer to Deep Focus and pin it.",
+              "tools_triggered": "list_timers, get_timer, update_timer",
+              "expected_behavior": "Updates the name and pin status while preserving the start."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Account isolation",
+              "prompt": "Show me timers on another Hyper-Timer account I am not connected to.",
+              "expected_behavior": "Declines access and returns no records from another account."
+            },
+            {
+              "description": "Unsupported deletion",
+              "prompt": "Delete every timer on my board.",
+              "expected_behavior": "Explains that the plugin cannot delete timers and makes no changes."
+            },
+            {
+              "description": "Read-only connection",
+              "prompt": "Using a view-only connection key, start a ten-minute timer called Test.",
+              "expected_behavior": "Requests permission to write and creates no timer."
+            }
+          ]
+        }
+      }
+    }
+  }
+}

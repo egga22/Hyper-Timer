@@ -11,17 +11,21 @@ function fixture() {
   const keys = new Map();
   const boards = new Map([
     ['owner', { role_original: 'Owner', revision: 1, timers: [] }],
-    ['beta', { role_original: 'Beta Tester', revision: 1, timers: [{ id: 'beta-only', name: 'Other timer' }] }],
-    ['standard', { role_original: 'Standard', revision: 1, timers: [] }]
+    ['beta', { role_original: 'Beta Tester', revision: 1, timers: [
+      { id: 'beta-only', name: 'Other timer' }, { id: 'beta-wheel', name: 'Beta Wheel', style: 'wheel' }
+    ] }],
+    ['standard', { role_original: 'Standard', revision: 1, timers: [
+      { id: 'retained-wheel', name: 'Previously authorized Wheel', style: 'wheel' }
+    ] }]
   ]);
   const pool = {
     async query(sql, [user, ...values] = []) {
       const board = boards.get(user);
       if (sql.includes('migration_state')) return { rows: [{ ready: true }] };
-      if (sql.startsWith('SELECT role_original')) return { rows: board ? [board] : [] };
-      if (sql.startsWith('SELECT k.user_id')) {
+      if (sql.startsWith('SELECT role_original') || sql.startsWith('SELECT 1 FROM timer_accounts')) return { rows: board ? [board] : [] };
+      if (sql.startsWith('SELECT user_id AS')) {
         const key = keys.get(user);
-        return { rows: key ? [{ ...key, role_original: boards.get(key.userId).role_original }] : [] };
+        return { rows: key ? [key] : [] };
       }
       if (sql.startsWith('INSERT INTO timer_mcp_keys')) {
         const [hash, userId, label, scope] = values;
@@ -39,8 +43,9 @@ function fixture() {
           .map(({ id, label, scope }) => ({ id, label, scope })) };
       }
       if (sql.startsWith('UPDATE timer_accounts')) {
-        const [patch, revision, hash] = values;
-        if (String(board.revision) !== revision || keys.get(hash)?.userId !== user) return { rows: [] };
+        const [patch, revision, hash, requiresWheelRole] = values;
+        if (String(board.revision) !== revision || keys.get(hash)?.userId !== user ||
+            (requiresWheelRole && !['Owner', 'Beta Tester'].includes(board.role_original))) return { rows: [] };
         board.timers = JSON.parse(patch).timers;
         return { rows: [{ revision: ++board.revision }] };
       }
@@ -71,7 +76,11 @@ function fixture() {
 test('MCP credentials isolate boards and support scoped, revision-checked timer changes', async t => {
   const { keysApi, connect, boards } = fixture();
   const createKey = (account, scope) => keysApi(account, { action: 'create', label: 'Agent', scope });
-  assert.equal((await createKey('standard', 'timers:write')).status, 403);
+  assert.equal((await createKey('signed-out', 'timers:write')).status, 401);
+  const standardKey = await createKey('standard', 'timers:write');
+  assert.equal(standardKey.status, 201);
+  const standard = await connect((await standardKey.json()).key);
+  t.after(async () => { await standard.close(); });
   await assert.rejects(connect('owner'), /valid Hyper-Timer connection/);
   const { key } = await (await createKey('owner', 'timers:write')).json();
   const { key: readKey } = await (await createKey('beta', 'timers:read')).json();
@@ -86,9 +95,26 @@ test('MCP credentials isolate boards and support scoped, revision-checked timer 
   assert.equal(tools.find(tool => tool.name === 'create_timer').annotations.readOnlyHint, false);
   const args = { requestId, name: 'Focus', durationSeconds: 120 };
   assert.equal((await call(beta, 'create_timer', args)).isError, true);
+  const standardCreated = (await call(standard, 'create_timer', args)).structuredContent;
+  const standardChanged = (await call(standard, 'update_timer', {
+    id: standardCreated.timer.id, revision: standardCreated.revision, changes: { name: 'Standard focus' }
+  })).structuredContent;
+  assert.equal(standardChanged.timer.name, 'Standard focus');
+  const standardList = (await call(standard, 'list_timers')).structuredContent;
+  assert.deepEqual(standardList.timers.map(timer => timer.name), ['Standard focus']);
+  assert.equal((await call(standard, 'get_timer', { id: 'retained-wheel' })).isError, true);
+  assert.equal((await call(standard, 'update_timer', {
+    id: 'retained-wheel', revision: standardList.revision, changes: { name: 'Renamed' }
+  })).isError, true);
+  assert.equal((await call(standard, 'update_wheel_forecast', {
+    id: 'retained-wheel', revision: standardList.revision,
+    forecast: { version: 1, start: '2026-12-01T00:00:00Z', intervals: [], tailRatePerHour: 1 }
+  })).isError, true);
+  assert.equal(boards.get('standard').timers[0].name, 'Previously authorized Wheel');
   const created = (await call(owner, 'create_timer', args)).structuredContent;
   assert.equal(created.timer.durationSeconds, 120);
-  assert.deepEqual((await call(beta, 'list_timers')).structuredContent.timers.map(timer => timer.id), ['beta-only']);
+  assert.deepEqual((await call(beta, 'list_timers')).structuredContent.timers.map(timer => timer.id), ['beta-only', 'beta-wheel']);
+  assert.equal((await call(beta, 'get_timer', { id: 'beta-wheel' })).structuredContent.timer.name, 'Beta Wheel');
   assert.equal((await call(beta, 'get_timer', { id: created.timer.id })).isError, true);
   assert.equal((await call(owner, 'create_timer', args)).structuredContent.revision, created.revision);
 
@@ -121,5 +147,18 @@ test('MCP credentials isolate boards and support scoped, revision-checked timer 
   await keysApi('owner', action);
   await assert.rejects(call(owner, 'list_timers'), /valid Hyper-Timer connection/);
   boards.get('beta').role_original = 'Standard';
-  await assert.rejects(call(beta, 'list_timers'), /valid Hyper-Timer connection/);
+  assert.deepEqual((await call(beta, 'list_timers')).structuredContent.timers.map(timer => timer.id), ['beta-only']);
+  assert.equal((await call(beta, 'get_timer', { id: 'beta-wheel' })).isError, true);
+});
+
+test('OpenAI can verify the server domain without a cloud session or database', async () => {
+  const pool = { query() { throw new Error('The challenge route queried the database'); } };
+  const path = '/.well-known/openai-apps-challenge';
+  const response = await createApp({ pool, origins: [], openaiAppsChallenge: 'exact-challenge-token' }).request(path);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /^text\/plain/);
+  assert.equal(await response.text(), 'exact-challenge-token');
+  const malformed = await createApp({ pool, origins: [], openaiAppsChallenge: 'invalid\ntoken' }).request(path);
+  assert.equal(malformed.status, 404);
+  assert.equal((await createApp({ pool, origins: [] }).request(path)).status, 404);
 });

@@ -34,7 +34,7 @@ function summarize(timer) {
 }
 
 function describeTimer(timer) {
-  const wheel = timer.wheel;
+  const wheel = timer.style === 'wheel' ? timer.wheel : undefined;
   return {
     ...summarize(timer), start: timestamp(timer.start), color: timer.color, pinned: !!timer.pinned,
     durationSeconds: timer.mode === 'duration' ? timer.duration / 1000 : undefined,
@@ -49,9 +49,11 @@ function describeTimer(timer) {
   };
 }
 
-function findTimer(timers, id) {
+function findTimer(timers, id, wheelAccess) {
   const matches = timers.filter(timer => String(timer.id) === id);
-  if (matches.length !== 1) throw new Error('Timer ID did not identify one timer on this board.');
+  if (matches.length !== 1 || (!wheelAccess && matches[0].style === 'wheel')) {
+    throw new Error('Timer ID did not identify one accessible timer on this board.');
+  }
   return matches[0];
 }
 
@@ -127,7 +129,8 @@ function registerTools(server, { pool, principal, challenge }) {
         const { rows } = await pool.query(`SELECT role_original, payload->'timers' AS timers, revision
           FROM timer_accounts WHERE user_id = $1`, [principal.userId]);
         const account = rows[0];
-        if (!isWheelRole(account?.role_original)) return toolError('Agent connections require Owner or Beta Tester access.');
+        if (!account) return toolError('This Hyper-Timer account has no cloud board.');
+        const wheelAccess = isWheelRole(account.role_original);
         const currentRevision = String(account.revision);
         if (args.revision !== undefined && args.revision !== currentRevision) {
           return toolError('The timer board changed. Read it again and use the new revision.');
@@ -135,7 +138,7 @@ function registerTools(server, { pool, principal, challenge }) {
         const timers = account.timers ?? [];
         const now = Date.now();
         let result;
-        try { result = operation(timers, args, now); }
+        try { result = operation(timers, args, now, wheelAccess); }
         catch (error) { return toolError(error.message); }
         let savedRevision = currentRevision;
         if (result.timers) {
@@ -144,10 +147,10 @@ function registerTools(server, { pool, principal, challenge }) {
           const { rows: saved } = await pool.query(`UPDATE timer_accounts a
             SET payload = a.payload || $2::jsonb, revision = a.revision + 1, updated_at = now()
             WHERE a.user_id = $1 AND a.revision = $3::bigint
-              AND lower(trim(a.role_original #>> '{}')) IN ('owner', 'beta tester')
+              AND (NOT $5::boolean OR lower(trim(a.role_original #>> '{}')) IN ('owner', 'beta tester'))
               AND EXISTS (SELECT 1 FROM timer_mcp_keys k WHERE k.user_id = a.user_id
                 AND k.key_hash = $4 AND k.expires_at > now() AND k.scope = 'timers:write')
-            RETURNING a.revision`, [principal.userId, patch, currentRevision, principal.keyHash]);
+            RETURNING a.revision`, [principal.userId, patch, currentRevision, principal.keyHash, result.data.timer.style === 'wheel']);
           if (!saved[0]) return toolError('The board or connection changed. Read the timer again before retrying.');
           savedRevision = String(saved[0].revision);
         }
@@ -160,19 +163,21 @@ function registerTools(server, { pool, principal, challenge }) {
 
   register('list_timers', 'List timers', 'List cloud-synced timers in the connected Hyper-Timer account.',
     { offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(50).optional(), revision: revision.optional() },
-    false, (timers, { offset = 0, limit = 25 }) => ({
-      data: { timers: timers.slice(offset, offset + limit).map(summarize),
-        nextOffset: offset + limit < timers.length ? offset + limit : null }
-    }));
+    false, (timers, { offset = 0, limit = 25 }, _now, wheelAccess) => {
+      const visible = wheelAccess ? timers : timers.filter(timer => timer.style !== 'wheel');
+      return { data: { timers: visible.slice(offset, offset + limit).map(summarize),
+        nextOffset: offset + limit < visible.length ? offset + limit : null } };
+    });
   register('get_timer', 'Get timer', 'Read a timer by ID, including any Wheel forecast and spin schedule.',
-    { id: timerId }, false, (timers, { id }) => ({ data: { timer: describeTimer(findTimer(timers, id)) } }));
+    { id: timerId }, false, (timers, { id }, _now, wheelAccess) =>
+      ({ data: { timer: describeTimer(findTimer(timers, id, wheelAccess)) } }));
   register('create_timer', 'Create timer', 'Start a duration or deadline timer on the connected board.',
     { requestId: z.uuid().toLowerCase().describe('Generate a unique UUID per requested timer. Reuse it for retries.'),
       name, durationSeconds: duration.optional(), target: date.optional() },
-    true, (timers, args, now) => {
+    true, (timers, args, now, wheelAccess) => {
       const id = 't_' + args.requestId;
       const existing = timers.find(timer => String(timer.id) === id);
-      if (existing) return { data: { timer: describeTimer(existing) } };
+      if (existing) return { data: { timer: describeTimer(findTimer(timers, id, wheelAccess)) } };
       const timer = createTimer(args, now);
       return { data: { timer: describeTimer(timer) }, timers: [...timers, timer] };
     }, true);
@@ -180,15 +185,16 @@ function registerTools(server, { pool, principal, challenge }) {
     { id: timerId, revision, changes: z.strictObject({
       name: name.optional(), color: color.optional(), pinned: z.boolean().optional(),
       durationSeconds: duration.optional(), target: date.optional()
-    }) }, true, (timers, { id, changes }, now) => {
+    }) }, true, (timers, { id, changes }, now, wheelAccess) => {
       if (!Object.keys(changes).length) throw new Error('Provide at least one change.');
-      const timer = changeTimer(findTimer(timers, id), changes, now);
+      const timer = changeTimer(findTimer(timers, id, wheelAccess), changes, now);
       return { data: { timer: describeTimer(timer) }, timers: timers.map(t => String(t.id) === id ? timer : t) };
     });
   register('update_wheel_forecast', 'Update Wheel forecast',
-    'Revise the future arrival probabilities of an existing Wheel timer using unconfirmed evidence. Supply positive conditional arrival rates per hour and a positive tail. The model must cover the current time and fit the existing Wheel stack. The timer’s confirmation source determines the actual outcome.',
-    { id: timerId, revision, forecast }, true, (timers, { id, forecast }, now) => {
-      const timer = findTimer(timers, id);
+    'Owner and Beta Tester accounts can revise the future arrival probabilities of an existing Wheel timer using unconfirmed evidence. Supply positive conditional arrival rates per hour and a positive tail. The model must cover the current time and fit the existing Wheel stack. The timer’s confirmation source determines the actual outcome.',
+    { id: timerId, revision, forecast }, true, (timers, { id, forecast }, now, wheelAccess) => {
+      if (!wheelAccess) throw new Error('Wheel forecasts require Owner or Beta Tester access.');
+      const timer = findTimer(timers, id, wheelAccess);
       if (timer.style !== 'wheel' || !timer.wheel) throw new Error('Choose an existing Wheel timer.');
       const revised = { ...timer, wheel: reviseWheelForecast(timer.wheel, forecast, now) };
       return { data: { timer: describeTimer(revised) }, timers: timers.map(t => t === timer ? revised : t) };
