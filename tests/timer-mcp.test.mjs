@@ -128,9 +128,18 @@ test('MCP credentials isolate boards and support scoped, revision-checked timer 
     requestId: 'da2c90ea-b1ed-490e-8724-3f2b016adc2a', name: 'Deadline', target: end
   })).structuredContent;
   const saved = boards.get('owner').timers[1];
+  saved.completed = true;
+  const readDeadline = async () => (await call(owner, 'get_timer', { id: deadline.timer.id })).structuredContent.timer;
+  assert.equal((await readDeadline()).completed, false);
+  assert.equal((await call(owner, 'list_timers')).structuredContent.timers.find(timer => timer.id === saved.id).completed, false);
+  saved.completed = false;
+  saved.targetMs = Date.now() - 1000;
+  assert.equal((await readDeadline()).completed, true);
+  saved.targetMs = Date.parse(end);
   saved.paused = true;
   saved.pausedAt = Date.now();
   saved.leftWhenPaused = 600_000;
+  assert.equal((await readDeadline()).completed, false);
   const extended = new Date(saved.pausedAt + 900_000).toISOString();
   await call(owner, 'update_timer', {
     id: deadline.timer.id, revision: deadline.revision, changes: { target: extended }
