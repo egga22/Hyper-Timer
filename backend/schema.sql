@@ -69,6 +69,17 @@ CREATE TABLE IF NOT EXISTS wheel_gmail_examples (
   PRIMARY KEY (user_id, gmail_address, timer_id, label_id, message_id)
 );
 
+CREATE TABLE IF NOT EXISTS wheel_gmail_decision_keys (
+  user_id text NOT NULL REFERENCES wheel_gmail_connections(user_id) ON DELETE CASCADE,
+  timer_id text NOT NULL,
+  ciphertext text NOT NULL,
+  scan_after timestamptz NOT NULL DEFAULT now(),
+  match_trigger text,
+  match_at bigint,
+  PRIMARY KEY (user_id, timer_id)
+);
+CREATE INDEX IF NOT EXISTS wheel_gmail_decision_scan ON wheel_gmail_decision_keys (scan_after);
+
 CREATE TABLE IF NOT EXISTS timer_mcp_keys (
   id text NOT NULL UNIQUE,
   key_hash text PRIMARY KEY,

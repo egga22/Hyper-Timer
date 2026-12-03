@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
     const slowRevealPending = new Promise(resolve => { releaseSlowReveal = resolve; });
     const clockAttempts = new WeakMap();
     const rssCalls = [];
+    const gmailCredentials = new Set();
     const playback = {};
     let role = 'Owner';
     let timers = [];
@@ -65,6 +66,12 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/labels') {
           return route.fulfill({ json: { readMessages: true, labels: [{ id: 'Label_1', name: 'Shipment' }] }, headers });
+        }
+        if (url.pathname === '/api/wheel/decision-key') {
+          const { timerId, apiKey } = route.request().postDataJSON();
+          if (apiKey === null) gmailCredentials.delete(timerId);
+          else if (apiKey) gmailCredentials.add(timerId);
+          return route.fulfill({ json: { configured: gmailCredentials.has(timerId) }, headers });
         }
         if (url.pathname === '/api/wheel/validate') return route.fulfill({ json: { ok: true }, headers });
         if (url.pathname.startsWith('/api/wheel/rss/')) {
@@ -534,7 +541,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=28');
+      const wheel = await import('/wheel/client.mjs?v=29');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -568,7 +575,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
     const cadence = await page.evaluate(async timer => {
-      const wheel = await import('/wheel/client.mjs?v=28');
+      const wheel = await import('/wheel/client.mjs?v=29');
       const editor = wheel.setupEditor();
       const user = 'cadence-regression';
       const anchor = Date.now() - 11_000;
@@ -632,7 +639,7 @@ const assert = require('node:assert/strict');
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
     const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=28');
+      const wheel = await import('/wheel/client.mjs?v=29');
       const editor = wheel.setupEditor();
       const user = 'gmail-regression';
       const timerA = { ...source, id: 'gmail-a' };
@@ -649,9 +656,24 @@ const assert = require('node:assert/strict');
       editor.open(timerB, user, null, false, true);
       const otherStatus = keyStatus.textContent;
       const fieldCleared = !key.value;
-      editor.open(timerA, user, null, false, true);
+      const reopenedEditor = wheel.setupEditor();
+      const statusLoaded = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+          if (keyStatus.textContent.includes('A key is saved')) { observer.disconnect(); resolve(); }
+        });
+        observer.observe(keyStatus, { childList: true });
+      });
+      reopenedEditor.open(timerA, user, null, false, true);
+      await statusLoaded;
       const savedStatus = keyStatus.textContent;
+      const forgot = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+          if (keyStatus.textContent.includes('Enter a key and save')) { observer.disconnect(); resolve(); }
+        });
+        observer.observe(keyStatus, { childList: true });
+      });
       document.getElementById('wheelGmailForgetKey').click();
+      await forgot;
       return {
         config: timerA.wheel.gmailDecision, oldLabel: timerA.wheel.label,
         leaked: JSON.stringify(timerA).includes(fakeKey) || JSON.stringify(localStorage).includes(fakeKey),
@@ -662,7 +684,7 @@ const assert = require('node:assert/strict');
     assert.equal(gmail.oldLabel, undefined);
     assert.equal(gmail.leaked, false);
     assert.equal(gmail.fieldCleared, true);
-    assert.match(gmail.savedStatus, /key is available for this timer/);
+    assert.match(gmail.savedStatus, /key is saved for this timer/);
     assert.match(gmail.otherStatus, /Enter a key/);
     assert.match(gmail.forgottenStatus, /Enter a key/);
     assert.deepEqual(errors, []);

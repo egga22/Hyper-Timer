@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
+import { parseTriggerDelivery } from '@neon/functions/hono';
 import { createGmailDecisions, decisionEmail, decisionSettings } from './wheel-gmail-decisions.mjs';
 
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -46,6 +47,14 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
   const pushEnabled = !!(topic && pushAudience && pushAccount);
   const key = Buffer.from(env.WHEEL_GMAIL_KEY || '', 'base64');
   const configured = !!(id && secret && callback?.startsWith('https://') && key.length === 32);
+  const decisionKey = configured ? Buffer.from(hkdfSync('sha256', key, '', 'wheel-gmail-decision-key:v1', 32)) : null;
+  const decisionContext = (userId, timerId) => JSON.stringify([userId, timerId]);
+  const validTimerId = value => typeof value === 'string' && value.length > 0 && value.length <= 128;
+  const validApiKey = value => typeof value === 'string' && /^[\w-]{16,512}$/.test(value);
+  const exampleScope = 'user_id = $1 AND gmail_address = $2 AND timer_id = $3 AND label_id = $4';
+  const triggerHash = (connection, body) => stateHash(JSON.stringify([
+    connection.gmail_address, body.label, body.since, body.cutoff, body.decision.model, body.decision.prompt
+  ]));
   const fail = (c, code, message) => c.json({ error: message }, code);
 
   async function userAllowed(userId) {
@@ -189,6 +198,40 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     return c.redirect(destination.href, 303);
   });
 
+  app.post('/api/wheel/background/:proof', async c => {
+    const proof = env.WHEEL_BACKGROUND_TOKEN;
+    if (!configured || !proof || proof.length < 32 ||
+        !timingSafeEqual(Buffer.from(stateHash(c.req.param('proof'))), Buffer.from(stateHash(proof)))) {
+      return c.body(null, 404);
+    }
+    const delivery = await parseTriggerDelivery(c.req.raw);
+    if (!delivery.ok || delivery.invocation.type !== 'schedule') return c.body(null, 403);
+    const { rows } = await pool.query(`WITH due AS (
+      SELECT k.user_id, k.timer_id, timer->'wheel' AS wheel, c.refresh_ciphertext, c.gmail_address
+      FROM wheel_gmail_decision_keys k
+      JOIN wheel_gmail_connections c ON c.user_id = k.user_id AND c.read_messages
+      JOIN timer_accounts a ON a.user_id = k.user_id
+      CROSS JOIN LATERAL jsonb_array_elements(coalesce(a.payload->'timers', '[]')) timer
+      WHERE k.scan_after <= now() AND timer->>'id' = k.timer_id AND timer->>'style' = 'wheel'
+        AND timer->'wheel'->'gmailDecision' IS NOT NULL
+        AND lower(trim(a.role_original #>> '{}')) IN ('owner', 'beta tester')
+        AND CASE WHEN (timer->'wheel'->>'cutoff') ~ '^[0-9]{1,16}$'
+          THEN (timer->'wheel'->>'cutoff')::bigint >= $1 ELSE false END
+      ORDER BY k.scan_after LIMIT 12 FOR UPDATE OF k SKIP LOCKED
+    )
+    UPDATE wheel_gmail_decision_keys k SET scan_after = now() + interval '2 minutes'
+    FROM due WHERE (k.user_id, k.timer_id) = (due.user_id, due.timer_id)
+    RETURNING due.*, k.ciphertext, k.match_at, k.match_trigger`, [Date.now() - 10 * 60_000]);
+    const results = await Promise.allSettled(rows.map(row => {
+      const { gmailDecision: decision, startedAt: since, cutoff } = row.wheel;
+      if (!decisionSettings(decision) || !labelId(decision.label) || !Number.isSafeInteger(since) ||
+          !Number.isSafeInteger(cutoff) || since < 0 || cutoff < since) return null;
+      return scanDecision({ userId: row.user_id, connection: row, credential: row,
+        body: { timerId: row.timer_id, label: decision.label, decision, since, cutoff } });
+    }));
+    return c.json({ checked: results.length, failed: results.filter(result => result.status === 'rejected').length });
+  });
+
   app.use('/api/wheel/*', async (c, next) => {
     if (!configured) return fail(c, 503, 'Gmail connection is awaiting service setup.');
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -215,13 +258,105 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     return c.json({ url: String(url), bind: new URL('/api/wheel/bind', callback).href });
   });
 
+  async function decisionCredential(userId, timerId) {
+    const { rows } = await pool.query(`SELECT ciphertext, match_trigger, match_at FROM wheel_gmail_decision_keys
+      WHERE user_id = $1 AND timer_id = $2`, [userId, timerId]);
+    return rows[0];
+  }
+
+  async function messageAccess(refresh) {
+    return (await token({ grant_type: 'refresh_token', refresh_token: refresh })).access_token;
+  }
+
+  async function readDecisionEmail(access, label, id) {
+    const data = await gmail('/messages/' + encodeURIComponent(id) + '?format=full&fields=labelIds,snippet,payload', access);
+    if (!data.labelIds?.includes(label)) throw new Error('Email no longer has this label.');
+    return decisionEmail(data);
+  }
+
+  async function examplesFor(scope) {
+    const { rows } = await pool.query(
+      `SELECT message_id, email, embedding, interesting, revision FROM wheel_gmail_examples
+        WHERE ${exampleScope} ORDER BY created_at, message_id`, scope);
+    return rows;
+  }
+
+  async function scanDecision({ body, userId, connection, credential }) {
+    const { timerId, label, since, cutoff, decision } = body;
+    const trigger = triggerHash(connection, body);
+    if (credential.match_trigger === trigger && credential.match_at != null) return Number(credential.match_at);
+    const scope = [userId, connection.gmail_address, timerId, label];
+    const examples = await examplesFor(scope);
+    if (!examples.length) return null;
+    const apiKey = unseal(credential.ciphertext, decisionKey, decisionContext(userId, timerId));
+    const access = await messageAccess(unseal(connection.refresh_ciphertext, key, userId));
+    const through = Math.min(cutoff, Date.now());
+    if (through < since) return null;
+    const query = `after:${Math.floor(since / 1000) - 1} before:${Math.ceil(through / 1000) + 1}`;
+    const candidates = [];
+    let page;
+    do {
+      const parameters = new URLSearchParams({ labelIds: label, q: query, maxResults: '50' });
+      if (page) parameters.set('pageToken', page);
+      const result = await gmail('/messages?' + parameters, access);
+      const messages = result.messages || [];
+      for (let index = 0; index < messages.length; index += 10) {
+        const batch = await Promise.all(messages.slice(index, index + 10).map(async message => ({
+          id: message.id, at: await metadata(access, message)
+        })));
+        candidates.push(...batch.filter(({ at }) => at >= since && at <= through));
+      }
+      page = result.nextPageToken;
+    } while (page);
+
+    candidates.sort((a, b) => a.at - b.at);
+    for (const { id, at } of candidates) {
+      if (!examples.some(example => example.message_id !== id)) continue;
+      if (!await decisions.check({ scope, id, settings: decision, key: apiKey, examples,
+        read: () => readDecisionEmail(access, label, id) })) continue;
+      const result = await pool.query(`UPDATE wheel_gmail_decision_keys k
+        SET match_trigger = $4, match_at = CASE WHEN k.match_trigger = $4 THEN least(k.match_at, $5) ELSE $5 END
+        FROM wheel_gmail_connections c, timer_accounts a
+        WHERE k.user_id = $1 AND k.timer_id = $2 AND k.ciphertext = $3 AND c.user_id = k.user_id
+          AND c.refresh_ciphertext = $6 AND c.read_messages AND a.user_id = k.user_id
+          AND lower(trim(a.role_original #>> '{}')) IN ('owner', 'beta tester')
+          AND (a.payload->'timers') @> $7::jsonb RETURNING k.match_at`,
+      [userId, timerId, credential.ciphertext, trigger, at, connection.refresh_ciphertext, JSON.stringify([
+        { id: timerId, style: 'wheel', wheel: { startedAt: since, cutoff, gmailDecision: decision } }
+      ])]);
+      if (result.rows[0]) return Number(result.rows[0].match_at);
+      throw new Error('Timer or credentials changed during evaluation.');
+    }
+    return null;
+  }
+
+  app.post('/api/wheel/decision-key', async c => {
+    const userId = c.get('wheelUser');
+    const body = await c.req.json().catch(() => null);
+    if (!validTimerId(body?.timerId)) return fail(c, 400, 'Choose a Wheel timer.');
+    const { timerId, apiKey } = body;
+    if (apiKey === null) {
+      await pool.query('DELETE FROM wheel_gmail_decision_keys WHERE user_id = $1 AND timer_id = $2', [userId, timerId]);
+      return c.json({ configured: false });
+    }
+    if (apiKey === undefined) return c.json({ configured: !!await decisionCredential(userId, timerId) });
+    if (!validApiKey(apiKey)) return fail(c, 400, 'Enter a valid OpenAI API key for this timer.');
+    const stored = await pool.query(`INSERT INTO wheel_gmail_decision_keys (user_id, timer_id, ciphertext)
+      SELECT user_id, $2, $3 FROM wheel_gmail_connections WHERE user_id = $1 AND read_messages
+      ON CONFLICT (user_id, timer_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, scan_after = now()`,
+    [userId, timerId, seal(apiKey, decisionKey, decisionContext(userId, timerId))]);
+    if (!stored.rowCount) return fail(c, 409, 'Enable Gmail message access before saving the key.');
+    return c.json({ configured: true });
+  });
+
   async function decisionAction(c, { action, body, userId, connection, refresh }) {
-    const { timerId, label, decision, apiKey, messageId, interesting, since, cutoff } = body;
-    if (typeof timerId !== 'string' || !timerId || timerId.length > 128) {
+    const { timerId, label, decision, messageId, interesting, since, cutoff } = body;
+    if (!validTimerId(timerId)) {
       return fail(c, 400, 'Choose a Wheel timer.');
     }
-    if (action !== 'decision-history' && !/^[\w-]{16,512}$/.test(typeof apiKey === 'string' ? apiKey : '')) {
-      return fail(c, 400, 'Enter this Wheel timer’s OpenAI API key.');
+    const credential = action === 'decision-history' ? null : await decisionCredential(userId, timerId);
+    if (action !== 'decision-history' && !credential) {
+      return fail(c, 409, 'Save an OpenAI API key for this Wheel timer.');
     }
     const classify = action === 'matches' || action === 'decision-test';
     if (classify && !decisionSettings(decision)) return fail(c, 400, 'Enter a decision model and criteria.');
@@ -233,21 +368,23 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
         (typeof messageId !== 'string' || !/^[\w-]{1,128}$/.test(messageId))) {
       return fail(c, 400, 'Choose an email from this label.');
     }
+    if (action === 'matches') {
+      try {
+        return c.json({ earliest: await scanDecision({ body, userId, connection, credential }) });
+      } catch {
+        return fail(c, 502, 'Email decision failed. Check this timer’s API key, model access, and OpenAI usage.');
+      }
+    }
     const scope = [userId, connection.gmail_address, timerId, label];
-    const { access_token: access } = await token({ grant_type: 'refresh_token', refresh_token: refresh });
-    const where = 'user_id = $1 AND gmail_address = $2 AND timer_id = $3 AND label_id = $4';
-    const read = async id => {
-      const data = await gmail('/messages/' + encodeURIComponent(id) + '?format=full&fields=labelIds,snippet,payload', access);
-      if (!data.labelIds?.includes(label)) throw new Error('Email no longer has this label.');
-      return decisionEmail(data);
-    };
+    const access = await messageAccess(refresh);
+    const read = id => readDecisionEmail(access, label, id);
 
     if (action === 'decision-history') {
       const page = typeof body.page === 'string' && body.page.length <= 512 ? body.page : undefined;
       const { messages = [], nextPageToken } = await list(access, label, 20, page);
       const ids = messages.map(message => message.id);
       const { rows } = await pool.query(
-        `SELECT message_id, interesting FROM wheel_gmail_examples WHERE ${where} AND message_id = ANY($5::text[])`,
+        `SELECT message_id, interesting FROM wheel_gmail_examples WHERE ${exampleScope} AND message_id = ANY($5::text[])`,
         [...scope, ids]);
       const ratings = new Map(rows.map(row => [row.message_id, row.interesting]));
       const matches = await Promise.all(messages.map(async message => ({
@@ -257,11 +394,12 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     }
 
     try {
+      const apiKey = unseal(credential.ciphertext, decisionKey, decisionContext(userId, timerId));
       if (action === 'decision-rate') {
         if (typeof interesting !== 'boolean') return fail(c, 400, 'Choose a rating.');
         const email = await read(messageId);
         const { rows: [old] } = await pool.query(
-          `SELECT email, embedding FROM wheel_gmail_examples WHERE ${where} AND message_id = $5`, [...scope, messageId]);
+          `SELECT email, embedding FROM wheel_gmail_examples WHERE ${exampleScope} AND message_id = $5`, [...scope, messageId]);
         const sameEmail = old && Object.keys(email).every(key => email[key] === old.email[key]);
         const embedding = sameEmail ? old.embedding : await decisions.embed(email, apiKey);
         const saved = await pool.query(`INSERT INTO wheel_gmail_examples
@@ -275,39 +413,12 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
         return c.json({ interesting });
       }
 
-      const { rows: examples } = await pool.query(
-        `SELECT message_id, email, embedding, interesting, revision FROM wheel_gmail_examples
-          WHERE ${where} ORDER BY created_at, message_id`, scope);
+      const examples = await examplesFor(scope);
       if (!examples.some(example => example.message_id !== messageId)) {
-        return fail(c, 409, 'Rate a historical email before running AI decisions. Testing a rated email requires a different example.');
+        return fail(c, 409, 'Rate a different historical email before testing this one.');
       }
-      const check = id => decisions.check({ scope, id, settings: decision, key: apiKey, examples, read: () => read(id) });
-      if (action === 'decision-test') return c.json({ interesting: await check(messageId) });
-
-      const candidates = [];
-      const through = Math.min(cutoff, Date.now());
-      if (through < since) return c.json({ earliest: null });
-      const query = `after:${Math.floor(since / 1000) - 1} before:${Math.ceil(through / 1000) + 1}`;
-      let page;
-      do {
-        const parameters = new URLSearchParams({ labelIds: label, q: query, maxResults: '50' });
-        if (page) parameters.set('pageToken', page);
-        const result = await gmail('/messages?' + parameters, access);
-        const messages = result.messages || [];
-        for (let index = 0; index < messages.length; index += 10) {
-          const batch = await Promise.all(messages.slice(index, index + 10).map(async message => ({
-            id: message.id, at: await metadata(access, message)
-          })));
-          candidates.push(...batch.filter(({ at }) => at >= since && at <= through));
-        }
-        page = result.nextPageToken;
-      } while (page);
-      candidates.sort((a, b) => a.at - b.at);
-      for (const candidate of candidates) {
-        if (!examples.some(example => example.message_id !== candidate.id)) continue;
-        if (await check(candidate.id)) return c.json({ earliest: candidate.at });
-      }
-      return c.json({ earliest: null });
+      return c.json({ interesting: await decisions.check({ scope, id: messageId, settings: decision,
+        key: apiKey, examples, read: () => read(messageId) }) });
     } catch {
       return fail(c, 502, 'Email decision failed. Check this timer’s API key, model access, and OpenAI usage.');
     }
