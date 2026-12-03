@@ -344,3 +344,6 @@ button.pill{background:transparent; cursor:pointer}
 :is(.card:fullscreen,.card.fullscreen-fallback)[data-fullscreen-text="none"] .big {
   display: none;
 }
+
+.wheel-display .marble-course { grid-template-columns: minmax(0, 1fr); }
+.marble-course canvas { justify-self: center; max-height: 60vh; object-fit: contain; }

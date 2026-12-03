@@ -20,6 +20,9 @@ export function addWheelReveal(app, { pool, auth }) {
         WHERE user_id = $1 AND timer->>'id' = $2 AND timer->>'style' = 'wheel'`, [userId, id]);
     const wheel = board?.wheel;
     if (!wheel) return c.json({ error: 'Wheel timer not found' }, 404);
+    if (wheel.marble && String(board.role_original).trim().toLowerCase() !== 'owner') {
+      return c.json({ error: 'Marble Race is available to the owner.' }, 403);
+    }
     const { startedAt: since, cutoff, rss, label, gmailDecision } = wheel;
     if (!rss && !isWheelRole(board.role_original)) return c.json({ error: 'Gmail Wheel access required' }, 403);
     const trigger = createHash('sha256').update(JSON.stringify(gmailDecision ? [since, cutoff, label, rss, gmailDecision] : [since, cutoff, label, rss])).digest('hex');

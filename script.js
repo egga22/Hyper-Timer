@@ -485,9 +485,17 @@
   let wheelEditor;
   let wheelLoading;
   let wheelPreparation;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=30");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=31");
   function canUseWheel() {
     return !!currentUser;
+  }
+
+  function canUseMarble() {
+    return getCurrentRole().toLowerCase() === "owner";
+  }
+
+  function canUseChanceTimer(timer) {
+    return canUseWheel() && (!timer.wheel?.marble || canUseMarble());
   }
 
   async function prepareWheelEditor(timer) {
@@ -501,7 +509,7 @@
     await wheelLoading;
     if (editor.open && f.style.value === "wheel" && canUseWheel()) {
       wheelEditor.open(timer, currentUser.id, editId ? null : editorSourceTemplate?.wheel, editingTemplate,
-        WHEEL_ROLES.has(getCurrentRole().toLowerCase()), editingTemplate && !editorSourceTemplate?.wheel);
+        WHEEL_ROLES.has(getCurrentRole().toLowerCase()), editingTemplate && !editorSourceTemplate?.wheel, canUseMarble());
       if (!editId) loadOptionalTemplateFields(editorSourceTemplate, { wheelOnly: true });
     }
   }
@@ -2973,7 +2981,7 @@
     return `${tpl.style} • ${tpl.units} • ${Math.random().toString(36).slice(2,6)}`;
   }
   async function saveTemplateFromTimer(t){
-    if (t.style === "wheel" && (!canUseWheel() || !t.wheel)) return;
+    if (t.style === "wheel" && (!canUseChanceTimer(t) || !t.wheel)) return;
     if (t.style === "pro") ensureProSplitState(t);
     const tpl = { id:uid("tpl_"), mode:t.mode, duration:t.duration, targetMs:t.targetMs,
       startOverrideMs:t.startOverrideMs, startOverridePct:t.startOverridePct,
@@ -3591,7 +3599,7 @@
   }
 
   function openEditor(id=null, template=null, editTemplate=false){
-    if (template?.style === "wheel" && !canUseWheel()) return;
+    if (template?.style === "wheel" && !canUseChanceTimer(template)) return;
     delete $("#wheelEditor").dataset.open;
     const chanceOption = f.mode.querySelector('option[value="chance"]');
     chanceOption.hidden = chanceOption.disabled = !canUseWheel();
@@ -4483,7 +4491,7 @@
     try {
     const existing = editId ? timers.find(x=>x.id===editId) : null;
     if (f.style.value === "wheel") {
-      if (!canUseWheel() || !wheelEditor) return;
+      if (!canUseChanceTimer(existing || {}) || !wheelEditor) return;
       try {
         const wheelId = existing?.id || uid("t_");
         const countdownSettings = wheelCountdownEditor.read();
@@ -4491,7 +4499,7 @@
         if (timerChangedWhileEditing()) return;
         wheel.countdownSettings = countdownSettings;
         const record = {
-          ...existing, id: wheelId, name: f.name.value.trim() || "Wheel timer",
+          ...existing, id: wheelId, name: f.name.value.trim() || (wheel.marble ? "Marble Race" : "Wheel timer"),
           style: "wheel", mode: "datetime", start: wheel.startedAt, targetMs: wheel.cutoff,
           total0: wheel.cutoff - wheel.startedAt, color: f.color.value, color2: f.color2.value,
           units: f.units.value, percentDigits: percentageDigits($("#percentDigits").value), fullscreenControls: readTimerFullscreenOverride(), pinned: existing?.pinned,
@@ -4829,6 +4837,7 @@
         : (PRO_SPLIT_LABELS[fallbackStyle] || fallbackStyle).toUpperCase();
     }
     subt.className="subtitle";
+    if (t.wheel?.marble) styleLabel = "MARBLE RACE";
     subt.textContent = (t.mode==="duration"?"Duration":(t.mode==="smart"?"Smart":"Target"))+" • "+styleLabel+" • "+unitLabel;
     card.appendChild(subt);
 
@@ -4837,13 +4846,13 @@
     if (displayStyle === "wheel") {
       actions.querySelector('[data-act="prestige"]')?.remove();
       if (!canUseWheel()) actions.querySelector('[data-act="tplsave"]')?.remove();
-      if (canUseWheel()) {
-        if (wheelClient) wheelClient.attachWheel(card, () => openEditor(t.id));
+      if (canUseChanceTimer(t)) {
+        if (wheelClient) wheelClient.attachWheel(card, () => openEditor(t.id), t.wheel?.marble);
         else loadWheelClient().then(client => {
           wheelClient = client;
-          if (card.isConnected) client.attachWheel(card, () => openEditor(t.id));
+          if (card.isConnected) client.attachWheel(card, () => openEditor(t.id), t.wheel?.marble);
         }).catch(() => { subt.textContent = "Wheel could not be loaded."; });
-      } else subt.textContent = "Sign in to use Wheel timers.";
+      } else subt.textContent = t.wheel?.marble ? "Marble Race is available to the owner." : "Sign in to use Wheel timers.";
     } else if (splitStyle === "color"){
       const preview = createColorPreviewElement();
       card.appendChild(preview);
@@ -4918,7 +4927,7 @@
         await updateAndSaveTimers();
       } else if (act==="pause"){
         if (t.style === "wheel") {
-          if (!canUseWheel()) return;
+          if (!canUseChanceTimer(t)) return;
           const account = currentUser.id;
           try {
             wheelClient ??= await loadWheelClient();
@@ -5589,7 +5598,7 @@
       const cards = cardsById.get(String(t.id));
       if (!cards?.length) return;
       if (t.style === "wheel") {
-        if (canUseWheel()) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawWheelCountdown,
+        if (canUseChanceTimer(t)) wheelClient?.updateWheels([...cards, ...(pair?.get(String(t.id)) || [])], t, currentUser.id, drawWheelCountdown,
           (userPreferences.wheelOddsOverrides && t.wheel?.oddsTransition || userPreferences.wheelOddsDefault) !== "instant");
         return;
       }
@@ -5783,7 +5792,7 @@
     if (document.hidden) {
       // Browser animation frames stop in background tabs. Keep collecting Wheel results separately.
       hiddenWheelChecks = setInterval(() => {
-        if (canUseWheel()) wheelClient?.collectWheelResults(timers, currentUser.id);
+        if (canUseWheel()) wheelClient?.collectWheelResults(timers.filter(canUseChanceTimer), currentUser.id);
       }, 1000);
     } else if (currentUser) {
       if (canUseWheel() && timers.some(timer => timer.style === 'wheel' && timer.wheel)) {

@@ -4,6 +4,7 @@ const LOSS = -2;
 function destination(action, race, count) {
   switch (action) {
     case 'advance': return race + 1 < count ? race + 1 : WIN;
+    case 'final': return race + 1 < count ? count - 1 : WIN;
     case 'skip': return race + 2 < count ? race + 2 : WIN;
     case 'retry': return race;
     case 'back': return Math.max(0, race - 1);
@@ -63,6 +64,7 @@ export function compileRaces(settings) {
     return ranks;
   });
   const odds = winOdds(races);
+  const winRanks = races.map(ranks => ranks.flatMap((next, rank) => next === WIN ? [rank] : []));
   return {
     probability: odds[0],
     // Condition each rank on the authoritative run result. The result's odds
@@ -78,9 +80,9 @@ export function compileRaces(settings) {
       let draw = random() * total;
       const index = weights.findIndex(weight => (draw -= weight) < 0);
       const rank = index < 0 ? weights.findLastIndex(weight => weight > 0) : index;
-      return { rank: rank + 1, race: ranks[rank] >= 0 ? ranks[rank] : null, won: ranks[rank] === WIN };
+      return { rank: rank + 1, race: ranks[rank] >= 0 ? ranks[rank] : null, won: ranks[rank] === WIN, winRanks: winRanks[race] };
     },
-    overlapRisk(availableRaces) {
+    overlapRisk(availableRaces, forecastOdds = odds[0]) {
       // Propagate only live paths. After the final available slot, their
       // combined mass is the chance that playback will overlap the next run.
       let active = races.map((_, race) => Number(race === 0));
@@ -93,7 +95,11 @@ export function compileRaces(settings) {
         active = following;
         if (active.every(value => value === 0)) break;
       }
-      return active.reduce((sum, value) => sum + value, 0);
+      return active.reduce((sum, value, race) => {
+        const win = odds[0] > 0 ? value * odds[race] / odds[0] * forecastOdds : 0;
+        const loss = odds[0] < 1 ? value * (1 - odds[race]) / (1 - odds[0]) * (1 - forecastOdds) : 0;
+        return sum + win + loss;
+      }, 0);
     }
   };
 }

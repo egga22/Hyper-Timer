@@ -46,12 +46,19 @@ export function spinDuration(count, duration, mode) {
   return total;
 }
 
+export function scheduledOdds(forecast, previousStart, previousEnd, nextStart) {
+  // Overlapping playback queues independently of the scheduled event window.
+  const end = previousEnd < nextStart ? previousEnd : previousStart;
+  return forecast.spinOdds(previousStart, end, nextStart);
+}
+
 // spinTimes is a factory so a long schedule can be checked without retaining
 // every scheduled instant. Per-wheel duration changes the odds for later spins.
-export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode, initialEnd = start, maxCount = Number.MAX_SAFE_INTEGER) {
+export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode, initialEnd = start, maxCount = Number.MAX_SAFE_INTEGER, allowOverlap = false) {
   const first = spinTimes().next();
   if (first.done) throw new Error('Schedule at least one spin before the cutoff.');
-  const firstBounds = stackBounds(forecast.spinOdds(start, initialEnd, first.value), minimums);
+  const firstBounds = stackBounds(allowOverlap ? scheduledOdds(forecast, start, initialEnd, first.value)
+    : forecast.spinOdds(start, initialEnd, first.value), minimums);
   const firstCount = firstBounds.single ? 1 : firstBounds.min;
 
   for (let count = firstCount; count <= Math.min(firstBounds.max, maxCount); count++) {
@@ -59,12 +66,12 @@ export function planFixedSchedule(forecast, spinTimes, start, minimums, duration
     let previousSpin = null;
     let fits = true;
     for (const time of spinTimes()) {
-      if (previousSpin !== null && previousSpin + total >= time) {
+      if (!allowOverlap && previousSpin !== null && previousSpin + total >= time) {
         throw new Error('The full wheel sequence must finish before the next spin. Shorten the duration or allow more time between spins.');
       }
       const odds = previousSpin === null
-        ? forecast.spinOdds(start, initialEnd, time)
-        : forecast.spinOdds(previousSpin, previousSpin + total, time);
+        ? (allowOverlap ? scheduledOdds(forecast, start, initialEnd, time) : forecast.spinOdds(start, initialEnd, time))
+        : scheduledOdds(forecast, previousSpin, previousSpin + total, time);
       const bounds = stackBounds(odds, minimums);
       if (count === 1 ? !bounds.single : count < bounds.min || count > bounds.max) fits = false;
       previousSpin = time;

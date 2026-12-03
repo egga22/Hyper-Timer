@@ -11,9 +11,9 @@ test('terminal results stay authoritative through retry and skip bands', () => {
     { racers: 2, bands: [band(1, 'win'), band(2, 'lose')] }
   ]);
   assert.equal(plan.probability, 1 / 6);
-  assert.deepEqual(plan.next(0, true, () => 0), { rank: 1, race: 2, won: false });
-  assert.deepEqual(plan.next(2, true, () => .999), { rank: 1, race: null, won: true });
-  assert.deepEqual(plan.next(2, false, () => 0), { rank: 2, race: null, won: false });
+  assert.deepEqual(plan.next(0, true, () => 0), { rank: 1, race: 2, won: false, winRanks: [] });
+  assert.deepEqual(plan.next(2, true, () => .999), { rank: 1, race: null, won: true, winRanks: [0] });
+  assert.deepEqual(plan.next(2, false, () => 0), { rank: 2, race: null, won: false, winRanks: [0] });
   assert.equal(plan.overlapRisk(2), 1 / 8);
 });
 

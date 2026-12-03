@@ -119,7 +119,7 @@ const assert = require('node:assert/strict');
       }
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       if (url.hostname !== 'hypertimer.test' ||
-          !/^(?:index\.html|style\.css|script\.js|cloud(?:-config)?\.js|wheel\/[a-z-]+\.mjs)$/.test(file)) {
+          !/^(?:index\.html|style\.css|script\.js|cloud(?:-config)?\.js|(?:wheel|marble)\/[a-z-]+\.mjs)$/.test(file)) {
         return route.fulfill({ status: 404, body: '' });
       }
       const body = file === 'cloud-config.js' ? 'window.HYPER_TIMER_API_URL="https://api.test";' : fs.readFileSync(file, 'utf8');
@@ -128,6 +128,41 @@ const assert = require('node:assert/strict');
     await page.route('**/*', mockSite);
     await page.goto('https://hypertimer.test');
     await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Owner'));
+    async function testMarble() {
+      role = 'Owner';
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector('#settingsRoleDisplay').textContent.includes('Owner'));
+      await page.locator('#addBtn').click();
+      await page.locator('#f_name').fill('Marble alpha test');
+      await page.locator('#f_mode').selectOption('chance');
+      await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
+      await page.locator('#wheelMarbleSettings summary').click();
+      await page.locator('#wheelAnimationType').selectOption('marble');
+      await page.locator('#wheelForecast').fill('');
+      await page.locator('#wheelMarbleDuration').fill('1');
+      await page.locator('#wheelInterval').fill('2');
+      await page.locator('#wheelMarblePlan').filter({ hasText: '5% test chance' }).waitFor({ timeout: 4000 })
+        .catch(async error => { throw new Error((await page.locator('#wheelMarblePlan').textContent()) + ' ' + errors.join(', '), { cause: error }); });
+      await page.locator('#wheelInterval').fill('.25');
+      await page.locator('#saveBtn').click();
+      const overlap = page.locator('#wheelOverlapWarning');
+      await overlap.waitFor();
+      await overlap.getByRole('button', { name: 'No', exact: true }).click();
+      await page.locator('#wheelEditorStatus').filter({ hasText: 'Adjust the schedule' }).waitFor();
+      assert.equal(timers.some(timer => timer.name === 'Marble alpha test'), false);
+      await page.locator('#wheelInterval').fill('2');
+      await page.locator('#saveBtn').click();
+      const marbleCard = page.locator('.card').filter({ hasText: 'Marble alpha test' });
+      await marbleCard.locator('.marble-course canvas').waitFor();
+      await marbleCard.locator('.wheel-countdown').filter({ hasText: /^Next run in / }).waitFor();
+      assert.equal(timers.find(timer => timer.name === 'Marble alpha test').wheel.marble.test, true);
+      assert.deepEqual(errors, []);
+    }
+    if (process.env.MARBLE_BROWSER_ONLY) {
+      await testMarble();
+      console.log('PASS Marble Race owner editor and scheduled Worker playback.');
+      return;
+    }
     await page.locator('#settingsBtn').click();
     await page.locator('#settingsWheelOdds summary').click();
     assert.equal(await page.locator('#settingsWheelOddsDefault').inputValue(), 'smooth');
@@ -707,6 +742,7 @@ const assert = require('node:assert/strict');
     await templatePatch;
     await synced.waitFor({ state: 'detached' });
     assert.equal(cloudTemplates.some(template => template.id === 'cloud-test-template'), false);
+    await testMarble();
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

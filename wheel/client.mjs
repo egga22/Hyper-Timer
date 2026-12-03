@@ -1,5 +1,8 @@
+import { autoRaces, manualRaces, readRange, chooseRange } from '../marble/planner.mjs';
+import { compileRaces } from '../marble/model.mjs';
+import { playMarble } from '../marble/playback.mjs';
 import { compileForecast, planOutcome } from './model.mjs';
-import { parseWeeklyRules, planFixedSchedule, spinDuration, spinTimes } from './schedule.mjs';
+import { parseWeeklyRules, planFixedSchedule, scheduledOdds, spinDuration, spinTimes } from './schedule.mjs';
 import { angleAt, planMotion, restingAngles, scheduledMotion, wheelRandom } from './animation.mjs?v=2';
 
 const $ = id => document.getElementById(id);
@@ -263,6 +266,93 @@ function shiftForecast(model, offset) {
   };
 }
 
+const defaultMarbleRules = [{ racers: 24, bands: [{ through: 1, action: 'advance' }, { through: 'all', action: 'lose' }] }];
+const testOdds = { logGreen: Math.log(.05), logRed: Math.log(.95) };
+
+function configuredForecast(model, test) {
+  return test ? { start: -Infinity, spinOdds: () => testOdds } : compileForecast(model);
+}
+
+function readMarble(forecast, test, next, firstStart, firstEnd, repeating) {
+  const duration = readRange(field('MarbleDuration').value, 'seconds per race', { scale: 1000, min: 1000 }).low;
+  const ideal = readRange(field('MarbleIdeal').value, 'ideal total seconds', { scale: 1000, min: 1000 }).low;
+  const precision = +field('MarblePrecision').value;
+  const mode = field('MarbleMode').value;
+  const settings = {
+    duration, ideal, precision, mode, test, color: field('MarbleColor').value,
+    highlight: field('MarbleHighlight').checked, finish: field('MarbleFinish').value
+  };
+  const instants = [];
+  for (const at of next()) {
+    if (instants.length >= 100000) throw new Error('Shorten the schedule to at most 100,000 runs.');
+    instants.push(at);
+    if (test && repeating && instants.length === 2) break;
+  }
+  if (!instants.length) throw new Error('Schedule at least one run before the cutoff.');
+  function forecasts(count) {
+    let last = firstStart;
+    let end = firstEnd;
+    return instants.map(at => {
+      const odds = scheduledOdds(forecast, last, end, at);
+      last = at;
+      end = at + count * duration;
+      return Math.exp(odds.logGreen);
+    });
+  }
+
+  let count;
+  let riskAt;
+  if (mode === 'manual') {
+    settings.rules = JSON.parse(field('MarbleRules').value);
+    const configs = [() => 0, () => .999999999].map(random => compileRaces(manualRaces(settings.rules, random)));
+    if (configs.some(plan => plan.probability <= 0 || plan.probability >= 1)) {
+      throw new Error('Manual needs a possible win and a possible loss. Adjust an unpinned rank band to allow both results.');
+    }
+    count = settings.rules.length;
+    riskAt = (slots, odds) => Math.max(...configs.map(plan => plan.overlapRisk(slots, odds)));
+  } else {
+    const limit = Math.ceil((precision + 2) / 2) + 1;
+    if (!Number.isInteger(precision) || precision < 0 || precision > 4) throw new Error('Choose 0–4 decimal places.');
+    for (let candidate = 1; candidate <= limit; candidate++) {
+      const probabilities = forecasts(candidate);
+      const plan = autoRaces(probabilities, precision);
+      if (plan.count > candidate) continue;
+      settings.plan = { count: candidate, racers: plan.racers, digits: !!plan.digits };
+      count = candidate;
+      break;
+    }
+    if (!count) throw new Error('Auto could not build a plan for the current schedule.');
+    const plan = autoRaces([], precision, 24, settings.plan);
+    const cache = new Map();
+    riskAt = (slots, odds) => {
+      if (slots >= count) return 0;
+      const key = JSON.stringify([slots, odds]);
+      if (!cache.has(key)) cache.set(key, compileRaces(plan.races(odds)).overlapRisk(slots, odds));
+      return cache.get(key);
+    };
+  }
+  const total = count * duration;
+  const probabilities = forecasts(count);
+  let overlap = 0;
+  for (let index = 0; index < instants.length - 1 && overlap < 1; index++) {
+    const slots = Math.floor((instants[index + 1] - instants[index]) / duration);
+    overlap = Math.max(overlap, riskAt(slots, probabilities[index]));
+  }
+  settings.minChance = probabilities.reduce((minimum, value) => Math.min(minimum, value), 1);
+
+  return { marble: settings, count, total, overlap };
+}
+
+function overlapAccepted() {
+  const dialog = field('OverlapWarning');
+  if (dialog.open) return Promise.resolve(false);
+  dialog.returnValue = 'no';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
+    dialog.showModal();
+  });
+}
+
 function readEditor(existing, preview, { now = Date.now(), templateDefaults = null, run = null } = {}) {
   const settings = existing?.wheel;
   const cutoffValue = field('Cutoff').value;
@@ -277,19 +367,21 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const unchanged = previous?.interval === interval && previous?.schedule === schedule;
   const original = isRestore ? null : field('Temporary').checked ? settings?.original || previous : null;
   const offset = (isRestore ? settings?.original?.offset : unchanged ? previous.offset : null) ?? -new Date().getTimezoneOffset();
+  const isMarble = !field('MarbleSettings').hidden && field('AnimationType').value === 'marble';
   const forecastValue = field('Forecast').value;
-  const model = templateDefaults?.forecast === forecastValue
-    ? shiftForecast(templateDefaults.model, now - templateDefaults.referenceTime) : JSON.parse(forecastValue);
-  const forecast = compileForecast(model);
+  const test = isMarble && !forecastValue.trim();
+  const model = templateDefaults?.model && templateDefaults.forecast === forecastValue
+    ? shiftForecast(templateDefaults.model, now - templateDefaults.referenceTime) : test ? null : JSON.parse(forecastValue);
+  const forecast = configuredForecast(model, test);
   const rssSelected = field('TriggerType').value === 'rss';
   const label = rssSelected ? '' : field('Label').value;
-  const feed = rssSelected ? readFeedSettings() : null;
-  const gmailDecision = !rssSelected && field('GmailDecision').checked && !preview ?
+  const feed = rssSelected && !test && (!preview || field('RssUrl').value.trim()) ? readFeedSettings() : null;
+  const gmailDecision = !test && !rssSelected && field('GmailDecision').checked && !preview ?
     { ...readGmailDecision(), label } : undefined;
-  if (!preview && !feed && !label) throw new Error('Connect Gmail and choose a label.');
-  const sameTrigger = feed ? JSON.stringify(feedRuleSettings(settings?.rss)) === JSON.stringify(feedRuleSettings(feed))
+  if (!test && !preview && !feed && !label) throw new Error('Connect Gmail and choose a label.');
+  const sameTrigger = settings?.marble?.test === true && test || (feed ? JSON.stringify(feedRuleSettings(settings?.rss)) === JSON.stringify(feedRuleSettings(feed))
     : settings && !settings.rss && (settings.gmailDecision?.label || settings.label) === label &&
-      JSON.stringify(settings.gmailDecision) === JSON.stringify(gmailDecision);
+      JSON.stringify(settings.gmailDecision) === JSON.stringify(gmailDecision));
   const rss = sameTrigger && feed ? settings.rss : feed;
   const state = run?.stored;
   const rebuildQueue = sameTrigger && !unchanged && state?.queue.some(entry => entry !== run.playing);
@@ -300,23 +392,66 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
     Math.max(previousStart, firstQueued?.previousEnd ?? settings?.lastEnd ?? now);
   const anchor = (isRestore ? settings?.original?.anchor : unchanged ? previous.anchor : null) ??
     (rebuildQueue ? previousStart : now);
+  const durationRange = readRange(isMarble ? '1' : field('Duration').value, 'Wheel duration', { scale: 1000 });
+  const durationText = field('Duration').value.trim();
+  const duration = durationRange.fixed
+    ? (settings?.animation?.durationText === durationText ? settings.animation.duration
+      : chooseRange(durationRange, wheelRandom(settings?.startedAt ?? now, durationText, 'fixed duration')))
+    : durationRange.high;
+  const minDegreesText = isMarble ? '360' : field('MinDegrees').value.trim();
+  const maxDegreesText = isMarble ? '1080' : field('MaxDegrees').value.trim();
+  const minDegreesRange = readRange(minDegreesText, 'minimum rotation');
+  const maxDegreesRange = readRange(maxDegreesText, 'maximum rotation');
+  minDegreesRange.high = Math.min(minDegreesRange.high, maxDegreesRange.high);
+  if (minDegreesRange.high < minDegreesRange.low) throw new Error('The minimum rotation range exceeds the maximum rotation range.');
+  const maxLow = Math.max(maxDegreesRange.low, minDegreesRange.high);
+  const minDegrees = chooseRange(minDegreesRange, wheelRandom(minDegreesText, 'minimum rotation'));
+  const maxDegrees = chooseRange({ ...maxDegreesRange, low: maxLow }, wheelRandom(maxDegreesText, 'maximum rotation'));
   const animation = {
-    duration: Math.round(+field('Duration').value * 1000), mode: field('DurationMode').value,
-    minDegrees: +field('MinDegrees').value, maxDegrees: +field('MaxDegrees').value
+    duration, durationText, durationRange, mode: field('DurationMode').value,
+    minDegrees, maxDegrees, minDegreesText, maxDegreesText, minDegreesRange, maxDegreesRange
   };
   const colors = readColors();
   const minimums = readMinimums();
-  const from = rebuildQueue ? Math.max(previousEnd, forecast.start) : now;
+  const from = rebuildQueue ? Math.max(previousStart, forecast.start) : now;
   const config = { anchor, offset, cutoff, interval, week: parseWeeklyRules(schedule) };
-  const next = () => spinTimes(config, Math.max(from, previousEnd));
-  const { count, total } = planFixedSchedule(forecast, next, Math.max(previousStart, forecast.start), minimums, animation.duration, animation.mode, Math.max(previousEnd, forecast.start));
+  const next = () => spinTimes(config, Math.max(from, previousStart));
+  const initialStart = Math.max(previousStart, forecast.start);
+  const initialEnd = Math.max(previousEnd, forecast.start);
   const first = next().next().value;
-  const initial = forecast.spinOdds(Math.max(previousStart, forecast.start), Math.max(previousEnd, forecast.start), first);
-  const example = planOutcome(initial, minimums, count, false);
-  planMotion(example, animation);
+  let plan;
+  if (isMarble) {
+    plan = readMarble(forecast, test, next, initialStart, initialEnd, !config.week);
+  } else {
+    plan = planFixedSchedule(forecast, next, initialStart, minimums, animation.duration, animation.mode, initialEnd,
+      Number.MAX_SAFE_INTEGER, true);
+    const initial = scheduledOdds(forecast, initialStart, initialEnd, first);
+    planMotion(planOutcome(initial, minimums, plan.count, false), animation);
+    let last, lastOdds;
+    let overlap = 0;
+    const low = durationRange.fixed ? duration : durationRange.low;
+    for (const at of next()) {
+      if (last !== undefined) {
+        const gap = at - last;
+        const chance = Math.exp(Math.min(lastOdds.logGreen, lastOdds.logRed) / plan.count);
+        let risk = 0;
+        for (let wheels = 1; wheels <= plan.count; wheels++) {
+          const reached = chance ** (wheels - 1);
+          const endsHere = wheels === plan.count ? reached : reached * (1 - chance);
+          const factor = animation.mode === 'per-wheel' ? wheels : wheels / plan.count;
+          const fits = Math.floor(gap / factor);
+          risk += endsHere * Math.max(0, duration - Math.max(fits, low - 1)) / (duration - low + 1);
+        }
+        overlap = Math.max(overlap, risk);
+        lastOdds = scheduledOdds(forecast, last, last + plan.total, at);
+      } else lastOdds = initial;
+      last = at;
+    }
+    plan.overlap = overlap;
+  }
   return {
     anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label: gmailDecision ? undefined : label, rss, gmailDecision,
-    count, total, nextAt: first, startedAt: sameTrigger ? settings.startedAt : now,
+    ...plan, nextAt: first, startedAt: sameTrigger ? settings.startedAt : now,
     lastAt: Math.max(previousStart, forecast.start), lastEnd: Math.max(previousEnd, forecast.start),
     countdown: field('Countdown').value,
     oddsTransition: field('OddsTransition').value || undefined
@@ -363,11 +498,11 @@ function readFeedSettings() {
 }
 
 function makeWheelTemplate(config) {
-  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings, oddsTransition, rss } = config;
+  const { startedAt, cutoff, model, interval, schedule, animation, colors, minimums, countdown, countdownSettings, oddsTransition, rss, marble } = config;
   return {
     referenceTime: startedAt, cutoffAfter: cutoff - startedAt, model, interval, schedule,
     animation, colors, minimums, countdown, countdownSettings, oddsTransition,
-    rss: feedRuleSettings(rss)
+    marble, rss: feedRuleSettings(rss)
   };
 }
 
@@ -614,8 +749,12 @@ export function setupEditor() {
   field('Validate').onclick = () => {
     try {
       const config = readEditor(editing, true, { now: templateReference, templateDefaults });
+      if (config.marble) {
+        field('EditorStatus').textContent = field('MarblePlan').textContent;
+        return;
+      }
       const forecast = compileForecast(config.model);
-      const odds = forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt);
+      const odds = scheduledOdds(forecast, config.lastAt, config.lastEnd, config.nextAt);
       const outcome = planOutcome(odds, config.minimums, config.count, false);
       field('EditorPreview').className = 'wheel-stack';
       void animate(field('EditorPreview'), outcome, config.colors, planMotion(outcome, config.animation));
@@ -634,10 +773,21 @@ export function setupEditor() {
   }
   $('wheelVisuals').addEventListener('input', previewWedges);
   function loadAppearance(settings, minimums = settings?.minimums) {
-    field('Duration').value = (settings?.animation?.duration ?? 1000) / 1000;
+    field('Duration').value = settings?.animation?.durationText ?? (settings?.animation?.duration ?? 1000) / 1000;
+    const marble = settings?.marble;
+    field('AnimationType').value = marble && !field('MarbleSettings').hidden ? 'marble' : 'wheel';
+    field('MarbleMode').value = marble?.mode ?? 'auto';
+    field('MarbleDuration').value = (marble?.duration ?? 60000) / 1000;
+    field('MarbleIdeal').value = (marble?.ideal ?? 120000) / 1000;
+    field('MarblePrecision').value = marble?.precision ?? 1;
+    field('MarbleRules').value = JSON.stringify(marble?.rules ?? defaultMarbleRules, null, 2);
+    field('MarbleColor').value = marble?.color ?? '#faf5e8';
+    field('MarbleHighlight').checked = marble?.highlight ?? true;
+    field('MarbleFinish').value = marble?.finish ?? 'all';
+    previewMarble();
     field('DurationMode').value = settings?.animation?.mode || 'per-wheel';
-    field('MinDegrees').value = settings?.animation?.minDegrees ?? 360;
-    field('MaxDegrees').value = settings?.animation?.maxDegrees ?? 1080;
+    field('MinDegrees').value = settings?.animation?.minDegreesText ?? settings?.animation?.minDegrees ?? 360;
+    field('MaxDegrees').value = settings?.animation?.maxDegreesText ?? settings?.animation?.maxDegrees ?? 1080;
     const baseMinimum = minimums?.green ?? .05;
     field('Minimum').value = +(baseMinimum * 100).toFixed(6);
     for (const color of COLORS) {
@@ -650,8 +800,46 @@ export function setupEditor() {
     field('EditorStatus').textContent = '';
     previewWedges();
   }
+  let previewTimer;
+  function previewMarble() {
+    const selected = !field('MarbleSettings').hidden && field('AnimationType').value === 'marble';
+    field('MarbleOptions').hidden = !selected;
+    field('MarbleManual').hidden = field('MarbleMode').value !== 'manual';
+    const test = selected && !field('Forecast').value.trim();
+    field('TriggerType').closest('details').hidden = test;
+    field('Duration').closest('.field').hidden = selected;
+    field('DurationHelp').hidden = selected;
+    field('DurationMode').closest('.field').hidden = selected;
+    field('MinDegrees').closest('.field-row').hidden = selected;
+    field('RotationHelp').hidden = selected;
+    clearTimeout(previewTimer);
+    if (!selected) return;
+    previewTimer = setTimeout(() => {
+      try {
+        const config = readEditor(editing, true, { templateDefaults });
+        const { marble, count, total } = config;
+        const forecast = configuredForecast(config.model, marble.test);
+        const chance = Math.exp(scheduledOdds(forecast, config.lastAt, config.lastEnd, config.nextAt).logGreen);
+        const preview = marble.mode === 'auto'
+          ? autoRaces([], marble.precision, 24, marble.plan).races(chance) : manualRaces(marble.rules);
+        const represented = compileRaces(preview).probability * 100;
+        const digits = marble.mode === 'auto' ? marble.precision : 2;
+        field('MarblePlan').textContent = `${count} ${count === 1 ? 'race' : 'races'} · ${total / 1000} s planned` +
+          (marble.plan ? ` · ${marble.plan.racers} marbles per race` : '') +
+          (marble.test ? ' · 5% test chance' : '') +
+          ` · First run: ${percent(chance)} forecast, ${represented.toFixed(digits)}% by rank bands` +
+          (total > marble.ideal ? ` · ${(total - marble.ideal) / 1000} s longer than ideal` : '') +
+          (marble.plan?.digits ? ' · Top ranks can jump to the final race' : '') +
+          (marble.mode === 'auto' && marble.minChance < .01 * 10 ** -marble.precision
+            ? ' · Very small chances display at the minimum positive precision' : '');
+      } catch (error) { field('MarblePlan').textContent = error.message; }
+    }, 180);
+  }
+  field('Editor').addEventListener('input', previewMarble);
+  field('Visuals').addEventListener('input', previewMarble);
   return {
-    open(timer, userId, template, editingTemplate, gmailAllowed, includeLabels = false) {
+    open(timer, userId, template, editingTemplate, gmailAllowed, includeLabels = false, marbleAllowed = false) {
+      field('MarbleSettings').hidden = !marbleAllowed;
       editing = timer;
       owner = userId;
       isTemplateEditor = editingTemplate;
@@ -662,8 +850,8 @@ export function setupEditor() {
       field('Cutoff').value = dateInput(cutoff > now ? cutoff : now + 7 * 86400000);
       field('Interval').value = (settings?.interval ?? 3600000) / 1000;
       field('Schedule').value = settings?.schedule || '';
-      const model = template ? shiftForecast(template.model, now - template.referenceTime) : settings?.model;
-      field('Forecast').value = JSON.stringify(model ?? {
+      const model = template?.model ? shiftForecast(template.model, now - template.referenceTime) : settings?.model;
+      field('Forecast').value = settings?.marble?.test ? '' : JSON.stringify(model ?? {
         version: 1, start: new Date(now).toISOString(), intervals: [], tailRatePerHour: .01
       }, null, 2);
       templateReference = editingTemplate ? now : undefined;
@@ -717,8 +905,10 @@ export function setupEditor() {
       return makeWheelTemplate({ ...readEditor(null, true, { now: templateReference, templateDefaults }), countdownSettings });
     },
     async save(timer, id) {
-      const run = timer?.wheel ? getRun(timer, owner) : null;
+      const run = timer?.wheel && (!timer.wheel.marble || !field('MarbleSettings').hidden) ? getRun(timer, owner) : null;
       const config = readEditor(timer, false, { templateDefaults, run });
+      if (config.overlap > .001 && !await overlapAccepted()) throw new Error('Adjust the schedule or duration and try again.');
+      if (config.marble?.test) return config;
       const apiKey = config.rss?.ai ? editorKey() : undefined;
       const gmailKey = config.gmailDecision ? field('GmailKey').value.trim() : '';
       if (gmailKey && !validApiKey(gmailKey)) throw new Error('Enter a valid OpenAI API key for this timer.');
@@ -735,14 +925,14 @@ export function setupEditor() {
         field('GmailKey').value = '';
       }
       const originalMinimums = timer?.wheel?.minimums;
-      if (!originalMinimums) {
+      if (config.marble || !originalMinimums) {
         localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
         return config;
       }
       const forecast = compileForecast(config.model);
       const schedule = { ...config, week: parseWeeklyRules(config.schedule) };
       const planned = planFixedSchedule(forecast, () => spinTimes(schedule, config.nextAt - 1),
-        config.lastAt, originalMinimums, config.animation.duration, config.animation.mode, config.lastEnd);
+        config.lastAt, originalMinimums, config.animation.duration, config.animation.mode, config.lastEnd, Number.MAX_SAFE_INTEGER, true);
       localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
       return { ...config, minimums: originalMinimums, ...planned };
     }
@@ -809,13 +999,14 @@ function getRun(timer, user) {
   }
   const original = timer.wheel;
   const override = localMinimums(user, timer.id);
+  run.marbleError = null;
   let config = original;
-  if (override && COLORS.some(color => override[color] !== original.minimums[color])) {
+  if (!original.marble && override && COLORS.some(color => override[color] !== original.minimums[color])) {
     try {
       const forecast = compileForecast(original.model);
       const schedule = { ...original, week: parseWeeklyRules(original.schedule) };
       const planned = planFixedSchedule(forecast, () => spinTimes(schedule, original.nextAt - 1),
-        original.lastAt, override, original.animation.duration, original.animation.mode, original.lastEnd);
+        original.lastAt, override, original.animation.duration, original.animation.mode, original.lastEnd, Number.MAX_SAFE_INTEGER, true);
       config = { ...original, minimums: override, ...planned };
     } catch (error) {
       // A cloud forecast is checked against the account's stack. This device's
@@ -827,9 +1018,9 @@ function getRun(timer, user) {
   const scheduleKey = JSON.stringify([config.interval, config.schedule, config.anchor, config.offset]);
   const playback = playbackAccount(user).playback;
   const paused = playback ? Object.hasOwn(playback, timer.id) && playback[timer.id] === true : stored?.paused === true;
-  if (stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
+  if (stored?.test !== config.marble?.test || stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
       stored?.rssUrl !== config.rss?.url || stored?.rssTitle !== config.rss?.title) {
-    run.stored = { label: config.label, startedAt: config.startedAt, queue: [], paused,
+    run.stored = { test: config.marble?.test, label: config.label, startedAt: config.startedAt, queue: [], paused,
       lastAt: config.lastAt, lastEnd: config.lastEnd,
       rssUrl: config.rss?.url, rssTitle: config.rss?.title };
   } else {
@@ -854,7 +1045,8 @@ function getRun(timer, user) {
     }
   }
   run.config = config;
-  run.forecast = compileForecast(config.model);
+  run.forecast = configuredForecast(config.model, config.marble?.test);
+  run.marblePlan = config.marble?.mode === 'auto' ? autoRaces(config.marble.probabilities || [], config.marble.precision, 24, config.marble.plan) : null;
   run.schedule = { ...config, week: parseWeeklyRules(config.schedule) };
   const state = run.stored;
   if (original.forecastUpdatedAt && state.lastAt >= config.nextAt) {
@@ -870,10 +1062,12 @@ function getRun(timer, user) {
     let lastEnd = config.lastEnd;
     for (const at of spinTimes(run.schedule, config.nextAt - 1)) {
       if (at > state.lastAt) break;
-      const odds = run.forecast.spinOdds(lastAt, lastEnd, at);
+      const odds = scheduledOdds(run.forecast, lastAt, lastEnd, at);
       const confirmed = state.terminal === 'confirmed' && at === state.lastAt && !state.queue.some(entry => entry.confirmed);
-      const { motion } = scheduledMotion(run.timerId, at, odds, config, !!confirmed, state.scheduledAngles);
-      state.scheduledAngles = restingAngles(motion);
+      if (!config.marble) {
+        const { motion } = scheduledMotion(run.timerId, at, odds, spinAppearance(config, run.timerId, at), !!confirmed, state.scheduledAngles);
+        state.scheduledAngles = restingAngles(motion);
+      }
       lastAt = at;
       lastEnd = at + config.total;
     }
@@ -881,7 +1075,7 @@ function getRun(timer, user) {
   }
   state.scheduleKey = scheduleKey;
   saveRun(run);
-  run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, state.lastAt, state.lastEnd)).next().value;
+  run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, state.lastAt)).next().value;
   run.source = original;
   return run;
 }
@@ -930,17 +1124,17 @@ async function collectDue(run, now) {
     const range = { since: config.startedAt, cutoff: config.cutoff };
     let earliest = run.stored.matchAt ?? run.stored.rssMatchAt ?? null;
     let revealAt = liveAt;
-    if (liveAt !== null && run.stored.matchAt === undefined) {
+    if (!config.marble?.test && liveAt !== null && run.stored.matchAt === undefined) {
       try {
         ({ earliest, revealAt } = await coordinatedReveal(run, liveAt));
       } catch (error) {
         if (error.status !== 404) throw error;
       }
     }
-    if (revealAt === liveAt && config.rss && earliest === null) {
+    if (!config.marble?.test && revealAt === liveAt && config.rss && earliest === null) {
       ({ earliest } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range,
         apiKey: config.rss.ai ? rssKeys.get(run.user) : undefined }));
-    } else if (revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
+    } else if (!config.marble?.test && revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
       const request = { label: config.label, ...range };
       if (config.gmailDecision) Object.assign(request, {
         label: config.gmailDecision.label, decision: config.gmailDecision, timerId: String(run.timerId)
@@ -956,14 +1150,16 @@ async function collectDue(run, now) {
     let processed = 0;
     for (; processed < 128 && run.nextAt <= now; processed++) {
       const at = run.nextAt;
-      const confirmed = earliest !== null && earliest <= at;
-      const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, at);
+      const confirmed = config.marble?.test
+        ? wheelRandom(run.timerId, at, 'marble test outcome')() < .05
+        : earliest !== null && earliest <= at;
+      const odds = scheduledOdds(run.forecast, state.lastAt, state.lastEnd, at);
       const live = at === liveAt && state.matchAt === undefined && !document.hidden && !state.paused;
       queueSpin(run, at, odds, confirmed, live, live ? revealAt : null);
       state.lastAt = at;
       state.lastEnd = at + config.total;
       run.nextAt = spinTimes(run.schedule, at).next().value;
-      if (confirmed) {
+      if (confirmed && !config.marble?.test) {
         state.matchAt = earliest;
         state.terminal = 'confirmed';
         break;
@@ -976,8 +1172,11 @@ async function collectDue(run, now) {
         // A cutoff reveal is outside the recurring schedule. Use the latest
         // scheduled odds if the short cutoff interval cannot use this stack.
         let odds = exact;
-        try { planOutcome(odds, config.minimums, config.count, true); }
-        catch { odds = state.queue.at(-1)?.odds ?? state.lastOdds ?? run.forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt); }
+        try {
+          if (run.marblePlan) run.marblePlan.races(Math.exp(odds.logGreen));
+          else if (!config.marble) planOutcome(odds, config.minimums, config.count, true);
+        }
+        catch { odds = state.queue.at(-1)?.odds ?? state.lastOdds ?? scheduledOdds(run.forecast, config.lastAt, config.lastEnd, config.nextAt); }
         queueSpin(run, at, odds, true, false);
         state.matchAt = earliest;
         state.terminal = 'confirmed';
@@ -997,7 +1196,17 @@ function seeded(seed) {
 
 function queueSpin(run, at, odds, confirmed, live, revealAt = null) {
   const state = run.stored;
-  const config = spinAppearance(run.config);
+  const config = spinAppearance(run.config, run.timerId, at);
+  if (config.marble) {
+    const random = wheelRandom(run.timerId, at, 'marble ranges');
+    const races = config.marble.mode === 'manual' ? manualRaces(config.marble.rules, random)
+      : run.marblePlan.races(Math.exp(odds.logGreen));
+    const realized = compileRaces(races).probability;
+    if (realized <= 0 || realized >= 1) throw new Error('The configured rank bands need a possible win and loss. Adjust the Marble Race settings.');
+    state.queue.push({ at, odds, confirmed, config, races, live, revealAt,
+      previousAt: state.lastAt, previousEnd: state.lastEnd });
+    return;
+  }
   const from = state.scheduledAngles;
   const { motion } = scheduledMotion(run.timerId, at, odds, config, confirmed, from);
   state.queue.push({ at, odds, confirmed, config, from, live, revealAt,
@@ -1006,7 +1215,8 @@ function queueSpin(run, at, odds, confirmed, live, revealAt = null) {
 }
 
 function entryEnd(entry) {
-  const { count, animation } = entry.config;
+  const { count, animation, marble } = entry.config;
+  if (marble) return entry.at + count * marble.duration;
   return entry.at + spinDuration(count, animation.duration, animation.mode);
 }
 
@@ -1017,9 +1227,17 @@ function entryMotion(run, entry) {
   return { outcome, motion: planMotion(outcome, config.animation, run.stored.angles, seeded(entry.seed)) };
 }
 
-function spinAppearance(config) {
-  const { minimums, count, colors, animation } = config;
-  return { minimums, count, colors, animation };
+function spinAppearance(config, timerId, at) {
+  const { minimums, count, colors, animation, marble } = config;
+  const selected = { ...animation };
+  for (const key of ['duration', 'minDegrees', 'maxDegrees']) {
+    const range = animation[key + 'Range'];
+    if (range && !range.fixed) {
+      const low = key === 'maxDegrees' ? Math.max(range.low, selected.minDegrees) : range.low;
+      selected[key] = chooseRange({ ...range, low }, wheelRandom(timerId, at, key));
+    }
+  }
+  return { minimums, count, colors, animation: selected, marble };
 }
 
 function countdownTime(ms) {
@@ -1030,7 +1248,7 @@ function countdownTime(ms) {
   return days ? `${days}d ${clock}` : clock;
 }
 
-export function attachWheel(card, onContinue) {
+export function attachWheel(card, onContinue, marble) {
   const display = document.createElement('div');
   display.className = 'wheel-display';
   const stack = document.createElement('div');
@@ -1044,7 +1262,7 @@ export function attachWheel(card, onContinue) {
   chanceSlot.dataset.widthSample = '>99.999999%';
   const chance = document.createElement('span');
   chanceSlot.append(chance);
-  odds.append('Chance this spin ', chanceSlot);
+  odds.append(marble ? 'Forecast chance this run ' : 'Chance this spin ', chanceSlot);
   const countdown = document.createElement('div');
   countdown.className = 'wheel-countdown';
   const progress = document.createElement('canvas');
@@ -1142,10 +1360,16 @@ export function collectWheelResults(timers, user) {
 
 function showWaitingOdds(view, run, smooth) {
   const { config, nextAt, stored: state } = run;
-  const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, nextAt);
+  const odds = scheduledOdds(run.forecast, state.lastAt, state.lastEnd, nextAt);
+  if (config.marble) {
+    if (!view.stack.classList.contains('marble-course')) view.stack.replaceChildren();
+    view.chance.textContent = percent(Math.exp(odds.logGreen));
+    return;
+  }
+  view.stack.classList.remove('marble-course');
   const next = planOutcome(odds, config.minimums, config.count, false, () => 0);
   const nextChance = Math.exp(odds.logGreen);
-  const entry = smooth && state.lastEntry;
+  const entry = smooth && !state.lastEntry?.config.marble && state.lastEntry;
   const start = entry?.finishedAt ?? state.lastEnd;
   const angles = state.angles ?? state.scheduledAngles;
   const previous = entry && entryMotion(run, entry).outcome;
@@ -1267,9 +1491,10 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     ? `Playback paused · ${queued} queued`
     : state.queue[0]?.live && now < state.queue[0].revealAt ? 'Preparing spin…'
     : queued ? `Playing queue · ${queued} remaining`
-    : state.terminal === 'expired' ? 'Expired' : '');
+    : state.terminal === 'expired' ? 'Expired' : state.lastEntry?.config.marble
+      ? (state.lastEntry.confirmed ? 'Your marble won' : 'Your marble was eliminated') : '');
   for (const view of active) {
-    if (view.status.textContent !== status) view.status.textContent = status;
+    if ((!run.playing?.config.marble || state.paused) && view.status.textContent !== status) view.status.textContent = status;
     view.speed.hidden = queued < 2;
     view.continuation.hidden = state.terminal !== 'expired' || !!queued;
     const waiting = scheduledCountdown && !queued;
@@ -1279,7 +1504,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
-      if (entry) {
+      if (entry && !entry.config.marble) {
         const { config, odds } = entry;
         const { outcome } = entryMotion(run, entry);
         const angles = state.lastEntry ? state.angles ?? state.scheduledAngles : entry.from;
@@ -1300,7 +1525,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
       view.progress.hidden = true;
     } else if (scheduledCountdown) {
       const remaining = countdownAt - now;
-      const caption = 'Next spin in ' + countdownTime(remaining);
+      const caption = (timer.wheel.marble ? 'Next run in ' : 'Next spin in ') + countdownTime(remaining);
       if (view.countdown.textContent !== caption) view.countdown.textContent = caption;
       if (!view.progress.hidden) {
         // Playback can pause independently of the schedule that queues spins.
@@ -1311,9 +1536,27 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
 
   if ((playbackAccount(user).reading && !playbackAccount(user).playback) || run.playing || state.paused || document.hidden || !active.length || !queued) return;
   const entry = state.queue[0];
+  if (run.marbleError === entry) return;
   const appearance = entry.config;
   try {
+    if (appearance.marble) {
+      if (entry.live && now < (entry.revealAt ?? entry.at)) return;
+      run.playing = entry;
+      const alive = () => run.stored === state && state.queue[0] === entry && active.some(view => view.stack.isConnected);
+      for (const view of active) view.chance.textContent = percent(Math.exp(entry.odds.logGreen));
+      void playMarble(active, entry, wheelRandom(run.timerId, entry.at, 'marble playback'),
+        () => state.paused, alive, () => saveRun(run)).then(finished => {
+        if (!finished || !alive()) return;
+        state.queue.shift();
+        entry.finishedAt = wheelNow();
+        state.lastEntry = entry;
+        saveRun(run);
+      }).catch(error => { run.error = error.message; run.marbleError = entry; })
+        .finally(() => { run.playing = false; });
+      return;
+    }
     const { outcome, motion } = entryMotion(run, entry);
+    for (const view of active) view.stack.classList.remove('marble-course');
     const liveAt = entry.live ? entry.revealAt ?? entry.at : null;
     if (liveAt !== null && now < liveAt) return;
     run.playing = entry;
