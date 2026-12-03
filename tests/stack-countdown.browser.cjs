@@ -27,7 +27,7 @@ const timer = {
   ] }
 };
 
-async function openBoard(t) {
+async function openBoard(t, fixture = timer) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'UTC', serviceWorkers: 'block' });
@@ -45,12 +45,20 @@ async function openBoard(t) {
   await page.addInitScript(timer => {
     localStorage.setItem('hyperTimer_v6_timers', JSON.stringify([timer]));
     window.pieSweeps = {};
+    window.stackFills = {};
+    for (const [method, style] of [['fillRect', 'fillStyle'], ['fill', 'fillStyle'], ['stroke', 'strokeStyle']]) {
+      const draw = CanvasRenderingContext2D.prototype[method];
+      CanvasRenderingContext2D.prototype[method] = function (...args) {
+        if (this.globalAlpha < 1) window.stackFills[this[style]] = this.globalAlpha;
+        return draw.apply(this, args);
+      };
+    }
     const arc = CanvasRenderingContext2D.prototype.arc;
     CanvasRenderingContext2D.prototype.arc = function (x, y, radius, from, to, ...rest) {
       if (from === -Math.PI / 2 && radius > 0) window.pieSweeps[this.fillStyle] = to - from;
       return arc.call(this, x, y, radius, from, to, ...rest);
     };
-  }, timer);
+  }, fixture);
   await page.clock.install({ time: start + 1000 });
   await page.goto('https://hypertimer.test');
   await page.clock.runFor(200);
@@ -98,4 +106,18 @@ test('both nested pies advance between letters and hand off on rollover', async 
   const [firstAfter, secondAfter] = await sweepsAt(22_000);
   assert.ok(firstAfter < firstLater, 'the first pie resets on rollover');
   assert.ok(secondAfter > secondLater, 'the second pie advances on rollover');
+});
+
+
+test('stepped bars, rings, and pies preview their next position with translucent color', async t => {
+  const colors = ['#123456', '#345678', '#56789a', '#789abc'];
+  const items = ['bar', 'bar', 'ring', 'pie'].map((style, index) => ({
+    style, settings: { color: colors[index] }
+  }));
+  const steppedBar = items[1];
+  items[1] = { style: 'multibar', settings: { stack: { items: [steppedBar] } } };
+  const { page } = await openBoard(t, { ...timer, stack: { ...timer.stack, items } });
+  const alphas = await page.evaluate(colors => colors.map(color => window.stackFills[color]), colors);
+  assert.equal(alphas[0], undefined, 'the continuous bar has no preview');
+  for (const alpha of alphas.slice(1)) assert.ok(alpha > 0 && alpha < 1);
 });

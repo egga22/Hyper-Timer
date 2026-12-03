@@ -5144,7 +5144,7 @@
     }
   }
   function ringRadius(cvs, px){ const dpr=window.devicePixelRatio||1; return (px||10)*dpr; }
-  function drawRing(cvs,t,phase=null){
+  function drawRing(cvs,t,phase=null,nextProgress=null){
     const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h);
     const cx=w/2, cy=h/2; const lw=ringRadius(cvs, t.ring_thickness||10);
     const expanded = !!cvs.closest("#pairCards");
@@ -5152,7 +5152,18 @@
     const ry = Math.max(1, (expanded ? h : size)/2-lw);
     const p=phase ?? visualProgress(t); const start=-Math.PI/2;
     ctx.lineWidth=lw; ctx.strokeStyle='rgba(255,255,255,.08)'; ctx.beginPath(); ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2); ctx.stroke();
-    ctx.lineCap='round'; ctx.lineWidth=lw; ctx.strokeStyle=t.color; const end=start+p*Math.PI*2; ctx.beginPath(); ctx.ellipse(cx,cy,rx,ry,0,start,end); ctx.stroke();
+    ctx.lineCap = nextProgress === null ? 'round' : 'butt';
+    ctx.lineWidth=lw; ctx.strokeStyle=t.color;
+    const end = start + p * Math.PI * 2;
+    if (nextProgress > p) {
+      ctx.save();
+      ctx.globalAlpha *= STACK_PREVIEW_ALPHA;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, end, start + nextProgress * Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.ellipse(cx,cy,rx,ry,0,start,end); ctx.stroke();
   }
   
   function planLetters(totalMs, nOverride=null){
@@ -5375,30 +5386,31 @@
     drawCountdownStyle(cvs, settings, phase, duration, style, true);
   }
 
+  const STACK_PREVIEW_ALPHA = .32;
   const stackCanvases = new WeakMap();
   function planAnimationStack(stack, duration) {
     const items = stack.items.slice(0, STACK_ITEM_LIMIT);
     const steps = clamp(Math.round(Math.pow(Math.max(1, duration / 1000), 1 / Math.max(1, items.length))), 8, 40);
     let frames = 1;
-    const panels = items.map(item => {
+    const panels = items.map((item, index) => {
       const nested = item?.style === "multibar" && Array.isArray(item.settings?.stack?.items)
         ? planAnimationStack(item.settings.stack, duration) : null;
       const letters = item?.style === "letters" ? planLetters(duration, item.settings?.letters_n) : null;
       const radix = !item || item.style === "none" ? 1 : nested?.frames ?? (letters ? letters.frames + 1 : steps);
-      const panel = { item, nested, letters, radix, stride: frames };
+      const panel = { item, nested, letters, radix, stride: frames, stepped: index > 0 };
       frames *= radix;
       return panel;
     });
     return { frames, panels };
   }
 
-  function stackPanelDigit(units, { radix, stride }) {
+  function stackPanelDigit(units, { radix, stride, stepped }, inheritedStep = false) {
     const position = units / stride;
-    return (stride === 1 ? position : Math.floor(position)) % radix;
+    return (stepped || inheritedStep ? Math.floor(position) : position) % radix;
   }
 
   function drawAnimationStack(cvs, settings, phase, duration, plan = planAnimationStack(settings.stack, duration),
-    units = clamp(phase, 0, 1) * plan.frames) {
+    units = clamp(phase, 0, 1) * plan.frames, inheritedStep = false) {
     const { stack } = settings;
     const { panels: entries, frames } = plan;
     const items = entries;
@@ -5423,28 +5435,31 @@
       panel.getContext("2d").clearRect(0, 0, width, height);
       const appearance = subanimationAppearance(settings, { stack: null, ...item.settings });
       // The letter changes on a carry, but its subanimation fills between carries.
-      const digit = letters ? (units / stride) % radix : stackPanelDigit(units, entry);
+      const stepped = entry.stepped || inheritedStep;
+      const digit = letters ? (units / stride) % radix : stackPanelDigit(units, entry, inheritedStep);
       const panelPhase = phase >= 1 ? 1 : Math.min(1, digit / (letters ? letters.frames : radix));
       const cycleDuration = duration * (radix * stride / frames);
-      if (nested) drawAnimationStack(panel, appearance, panelPhase, cycleDuration, nested, digit);
+      const nextPhase = stepped && phase < 1 ? ((digit + 1) % radix) / radix : null;
+      if (nested) drawAnimationStack(panel, appearance, panelPhase, cycleDuration, nested, digit, stepped);
       else drawCountdownStyle(panel, appearance, panelPhase, cycleDuration, item.style, true,
-        letters?.n);
+        letters?.n, nextPhase);
       ctx.drawImage(panel, (index % columns) * (width + gap), Math.floor(index / columns) * (height + gap));
     }
     panels.length = items.length;
   }
 
-  function drawCountdownStyle(cvs, settings, phase, duration, style, allowLetters, stackLettersCount = null) {
+  function drawCountdownStyle(cvs, settings, phase, duration, style, allowLetters, stackLettersCount = null, nextPhase = null) {
     const ctx = cvs.getContext("2d");
     const { width, height } = cvs;
     const dpr = window.devicePixelRatio || 1;
     const ease = Object.hasOwn(easings, settings.ease) ? easings[settings.ease] : easings.linear;
     const color = settings.color;
+    const nextProgress = nextPhase === null ? null : ease(nextPhase);
     if (style === "ring") {
       const ring_thickness = Math.min(settings.ring_thickness || 5, Math.min(width, height) / (3 * dpr));
-      return drawRing(cvs, { color, ring_thickness }, ease(phase));
+      return drawRing(cvs, { color, ring_thickness }, ease(phase), nextProgress);
     }
-    if (style === "pie") return drawPie(cvs, { color }, ease(phase));
+    if (style === "pie") return drawPie(cvs, { color }, ease(phase), nextProgress);
     if (style === "none") return;
     if (style === "multibar") {
       if (Array.isArray(settings.stack?.items)) return drawAnimationStack(cvs, settings, phase, duration);
@@ -5496,14 +5511,31 @@
     ctx.fillRect(0, 0, width, height);
     const progress = ease(phase);
     ctx.fillStyle = style === "color" ? currentAccentColor({ ...settings, style }, progress).css : color;
+    if (style === "bar" && nextProgress > progress) {
+      ctx.save();
+      ctx.globalAlpha *= STACK_PREVIEW_ALPHA;
+      ctx.fillRect(width * progress, 0, width * (nextProgress - progress), height);
+      ctx.restore();
+    }
     ctx.fillRect(0, 0, style === "color" ? width : width * progress, height);
   }
 
-  function drawPie(cvs,t,phase=null){
+  function drawPie(cvs,t,phase=null,nextProgress=null){
     const ctx=cvs.getContext("2d"); const w=cvs.width,h=cvs.height; const dpr=window.devicePixelRatio||1; const size=Math.min(w,h); const cx=w/2, cy=h/2; const R=Math.max(0, size/2-4*dpr);
     const p=phase ?? visualProgress(t); const start=-Math.PI/2; const end=start+p*Math.PI*2;
     ctx.fillStyle='rgba(255,255,255,.06)'; ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle=t.color; ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,R,start,end); ctx.closePath(); ctx.fill();
+    ctx.fillStyle=t.color;
+    if (nextProgress > p) {
+      ctx.save();
+      ctx.globalAlpha *= STACK_PREVIEW_ALPHA;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, R, end, start + nextProgress * Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,R,start,end); ctx.closePath(); ctx.fill();
   }
 
   function drawMultiBar(cvs,t,phase=null){
