@@ -8,9 +8,13 @@ Use the MCP server URL shown in Settings. Choose Streamable HTTP in the client a
 | --- | --- |
 | `list_timers` | Lists timers, with optional pagination. |
 | `get_timer` | Reads a timer and its current board revision. For Wheel, it includes the forecast and schedule. |
-| `create_timer` | Starts a duration timer or a countdown to a deadline. Generate a UUID for `requestId` and reuse it when retrying the same creation. |
+| `create_timer` | Starts a duration, deadline, Smart, or Chance timer. Generate a UUID for `requestId` and reuse it when retrying the same creation. |
 | `update_timer` | Updates name, color, and pinning. Simple duration and deadline timers also support timing updates that preserve their start. |
 | `update_wheel_forecast` | Updates the future rates of an existing Wheel timer while keeping its schedule, fixed wheel stack, and confirmation rules. |
+
+For Smart creation, pass `smart: { marketUrl }` with a Manifold date-market API URL on `https://api.manifold.markets`. The server derives the initial deadline from the market probabilities. Hyper-Timer refreshes the deadline through its existing Smart timer flow.
+
+For Chance creation, pass `chance: { cutoff, intervalSeconds, confirmation }`. The cutoff is an ISO timestamp. Use `confirmation: { source: "rss", url, title? }` for a public HTTPS feed or `confirmation: { source: "gmail", label }` with a custom label ID on a connected Gmail account. Gmail creation requires the existing Gmail Wheel access. An optional `chance.forecast` supplies the same version 1 rate model as the forecast update tool. Chance timers appear as Wheel timers on the board.
 
 Provide dates with `Z` or an explicit UTC offset. Updates require the revision from a recent read. If the board has changed, read the timer again and reconsider the update against the current values before retrying. Open cloud-synced Hyper-Timer boards check for cloud changes about every 30 seconds while online. You can also use **Sync Now**.
 

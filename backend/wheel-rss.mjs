@@ -309,4 +309,11 @@ export function addWheelRss(app, { auth, readFeed = fetchFeed, verify = verifyEn
   }
   app.post('/api/wheel/rss/:action', limit, handleFeed);
   app.post('/api/wheel/rss/v2/:action', limit, handleFeed);
+  return async ({ url: value, title = '' }) => {
+    const url = feedUrl(value);
+    const { entries } = await snapshot(url, true).catch(() => {
+      throw new Error('Could not read the feed at ' + url.hostname + '. Check the URL and try again.');
+    });
+    return { url: url.href, title, baseline: entries.map(entry => entry.id) };
+  };
 }

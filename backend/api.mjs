@@ -138,9 +138,9 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     return c.json({ paused: body.paused });
   });
   addWheelReveal(app, { pool, auth });
-  addWheelRss(app, { auth });
-  addWheelGmail(app, { pool, auth, origins });
-  if (mcp) addTimerMcp(app, { pool, auth, ...mcp });
+  const prepareRss = addWheelRss(app, { auth });
+  const validateGmail = addWheelGmail(app, { pool, auth, origins });
+  if (mcp) addTimerMcp(app, { pool, auth, prepareRss, validateGmail, ...mcp });
   app.onError((_error, c) => c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));
   return app;
 }
