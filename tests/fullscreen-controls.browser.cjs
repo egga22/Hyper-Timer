@@ -63,8 +63,7 @@ const expose = `window.fullscreenTest = {
     await page.keyboard.press('Escape');
     await page.evaluate(() => fullscreenTest.set([{ id: 'test', name: 'Controls', mode: 'duration', style: 'bar', duration: 60000, total0: 60000, start: Date.now(), units: 'hms', color: '#6c7bff', triggers: [] }]));
     const cast = page.getByRole('button', { name: 'Cast', exact: true });
-    const castDialog = page.locator('#castTimerDialog');
-    assert.equal(await cast.isVisible(), false);
+    assert.equal(await cast.count(), 0);
     for (const fallback of [false, true]) {
       await page.evaluate(on => fullscreenTest.fallback(on), fallback);
       await page.locator('[data-act="fullscreen"]').click();
@@ -72,14 +71,7 @@ const expose = `window.fullscreenTest = {
       assert.ok(await page.locator('[data-act="pause"]').isVisible());
       assert.ok(await page.locator('[data-act="duplicate"]').isVisible());
       assert.equal(await page.locator('[data-act="delete"]').isVisible(), false);
-      await cast.click();
-      await castDialog.waitFor();
-      assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
-      assert.ok(await page.locator('.fullscreen-fallback').isVisible());
-      if (fallback) await page.keyboard.press('Escape');
-      else await castDialog.getByRole('button', { name: 'Done' }).click();
-      await castDialog.waitFor({ state: 'hidden' });
-      assert.ok(await page.locator('.fullscreen-fallback').isVisible());
+      assert.equal(await cast.count(), 0);
       await page.locator('[data-act="fullscreen"]').click();
       await page.waitForFunction(() => !document.fullscreenElement && !document.webkitFullscreenElement && !document.querySelector('.fullscreen-fallback'));
     }
@@ -129,11 +121,7 @@ const expose = `window.fullscreenTest = {
     await page.locator('#pairSecond').selectOption('pinned');
     await page.locator('#pairStart').click();
     assert.deepEqual(await pairIds(), ['pinned', 'test']);
-    await page.locator('#pairCast').click();
-    await castDialog.getByRole('button', { name: 'Done' }).click();
-    assert.ok(await page.locator('#pairScreen').isVisible());
-    assert.equal(await page.locator('#pairCards .card').count(), 2);
-    assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
+    assert.equal(await cast.count(), 0);
     await page.locator('#pairExit').click();
     await page.locator('#pairScreen').waitFor({ state: 'hidden' });
     await split.click();
