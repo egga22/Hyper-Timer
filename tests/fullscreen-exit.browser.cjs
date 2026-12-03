@@ -157,12 +157,24 @@ const expose = `window.fullscreenTest = {
     for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);
       // Include Pro's separate cards, a paused timer, and a neighbouring card.
-      for (const style of ['letters', 'ring', 'pie', 'multibar', 'pro']) {
+      for (const style of ['letters', 'ring', 'pie', 'multibar', 'pro', 'stack']) {
         for (const fallback of [false, true]) {
-          await page.evaluate(({ base, style }) => fullscreenTest.set([
-            { ...base, id: 'first', style, paused: true, leftWhenPaused: 2700000 },
-            { ...base, id: 'neighbour', style: 'ring' }
-          ]), { base, style });
+          await page.evaluate(({ base, style }) => {
+            const timer = { ...base, id: 'first', style, paused: true, leftWhenPaused: 2700000 };
+            if (style === 'stack') {
+              timer.style = 'multibar';
+              timer.fullscreenText = 'extra';
+              timer.stack = { layout: 'vertical', gap: 12, items: [
+                { style: 'pie', settings: {} },
+                { style: 'multibar', settings: { stack: { layout: 'horizontal', gap: 8, items: [
+                  { style: 'color', settings: {} },
+                  { style: 'color', settings: {} }
+                ] } } },
+                { style: 'letters', settings: { letters_n: 1, lettersSubanimation: 'pie' } }
+              ] };
+            }
+            fullscreenTest.set([timer, { ...base, id: 'neighbour', style: 'ring' }]);
+          }, { base, style });
           if (fallback) await page.evaluate(() => fullscreenTest.fallback(true));
           const cards = page.locator('.card[data-id="first"]');
           const count = await cards.count();
@@ -191,12 +203,15 @@ const expose = `window.fullscreenTest = {
               const native = await page.evaluate(() => !!document.fullscreenElement || !!document.webkitFullscreenElement);
               const full = await geometry();
               assert.ok(full.width > before.width, 'animation expands in fullscreen');
-              if (await card.getAttribute('data-display-style') === 'letters') {
+              if (style === 'stack' || await card.getAttribute('data-display-style') === 'letters') {
                 const bounds = await card.evaluate(el => ({
                   canvasBottom: el.querySelector('canvas').getBoundingClientRect().bottom,
-                  countdownTop: el.querySelector('.big').getBoundingClientRect().top
+                  countdownTop: el.querySelector('.big').getBoundingClientRect().top,
+                  countdownBottom: el.querySelector('.big').getBoundingClientRect().bottom,
+                  cardBottom: el.getBoundingClientRect().bottom
                 }));
-                assert.ok(bounds.canvasBottom <= bounds.countdownTop, 'the countdown clears the next-letter progress bar');
+                assert.ok(bounds.canvasBottom <= bounds.countdownTop, 'the countdown clears the full animation canvas');
+                assert.ok(bounds.countdownBottom <= bounds.cardBottom, 'the countdown fits within the screen');
               }
               if (full.backingWidth) assert.ok(full.painted > 0, 'fullscreen canvas is painted');
               if (exit === 'button') await card.locator('[data-act="fullscreen"]').click();
