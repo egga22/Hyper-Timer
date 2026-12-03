@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
     const playback = {};
     let role = 'Owner';
     let timers = [];
+    let cloudTemplates = [];
     page.on('pageerror', error => errors.push(error.message));
     function initPage(clockSkew) {
       const now = Date.now;
@@ -54,8 +55,13 @@ const assert = require('node:assert/strict');
           return route.fulfill({ json: { now: Date.now() }, headers });
         }
         if (url.pathname === '/account') {
-          if (method === 'PATCH') timers = route.request().postDataJSON().timers || timers;
-          return route.fulfill({ json: { _id: 'owner', email: 'owner@example.test', Role: role, timers, revision: '1' }, headers });
+          if (method === 'PATCH') {
+            const patch = route.request().postDataJSON();
+            timers = patch.timers ?? timers;
+            cloudTemplates = patch.templates ?? cloudTemplates;
+          }
+          return route.fulfill({ json: { _id: 'owner', email: 'owner@example.test', Role: role, timers,
+            templates: cloudTemplates, revision: '1' }, headers });
         }
         if (url.pathname === '/api/wheel/playback') {
           if (method === 'GET') return route.fulfill({ json: { playback }, headers });
@@ -688,6 +694,19 @@ const assert = require('node:assert/strict');
     assert.match(gmail.otherStatus, /Enter a key/);
     assert.match(gmail.forgottenStatus, /Enter a key/);
     assert.deepEqual(errors, []);
+    cloudTemplates.push({ id: 'cloud-test-template', name: 'Saved through MCP',
+      mode: 'duration', duration: 60000, style: 'ring', units: 'auto' });
+    await page.reload();
+    await page.locator('#tplBtn').click();
+    const synced = page.locator('.template-item').filter({ hasText: 'Saved through MCP' });
+    await synced.waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    const templatePatch = page.waitForResponse(response => response.request().method() === 'PATCH' &&
+      response.request().postDataJSON()?.templates && response.ok());
+    await synced.locator('[data-act="del"]').click();
+    await templatePatch;
+    await synced.waitFor({ state: 'detached' });
+    assert.equal(cloudTemplates.some(template => template.id === 'cloud-test-template'), false);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

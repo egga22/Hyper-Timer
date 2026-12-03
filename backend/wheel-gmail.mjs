@@ -603,13 +603,14 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     }
   });
 
-  return async (userId, label) => {
+  return async (userId, label, decision) => {
     if (!await userAllowed(userId)) throw new Error('Gmail Wheel access required. Use RSS for this account.');
     if (!labelId(label)) throw new Error('Choose a custom Gmail label.');
     if (!configured) throw new Error('Gmail connection is awaiting service setup.');
     const { rows: [connection] } = await pool.query(
-      'SELECT refresh_ciphertext FROM wheel_gmail_connections WHERE user_id = $1', [userId]);
+      'SELECT refresh_ciphertext, read_messages FROM wheel_gmail_connections WHERE user_id = $1', [userId]);
     if (!connection) throw new Error('Connect a Gmail account to use Wheel.');
+    if (decision && !connection.read_messages) throw new Error('Enable Gmail message access in Hyper-Timer first.');
     try {
       const refresh = unseal(connection.refresh_ciphertext, key, userId);
       const { access_token: access } = await token({ grant_type: 'refresh_token', refresh_token: refresh });

@@ -46,7 +46,9 @@ function fixture(mcp = {}) {
       if (sql.startsWith('UPDATE timer_accounts')) {
         const [patch, revision, hash] = values;
         if (String(board.revision) !== revision || keys.get(hash)?.userId !== user) return { rows: [] };
-        board.timers = JSON.parse(patch).timers;
+        const change = JSON.parse(patch);
+        if (change.timers) board.timers = change.timers;
+        if (change.templates) board.templates = change.templates;
         return { rows: [{ revision: ++board.revision }] };
       }
       throw new Error('Unexpected query');
@@ -90,7 +92,7 @@ test('MCP credentials isolate boards and support scoped, revision-checked timer 
 
   const call = (client, name, args = {}) => client.callTool({ name, arguments: args });
   const { tools } = await owner.listTools();
-  assert.equal(tools.length, 5);
+  assert.equal(tools.find(tool => tool.name === 'delete_timer').annotations.destructiveHint, true);
   assert.equal(tools.find(tool => tool.name === 'list_timers').annotations.readOnlyHint, true);
   assert.equal(tools.find(tool => tool.name === 'create_timer').annotations.readOnlyHint, false);
   const args = { requestId, name: 'Focus', durationSeconds: 120 };
@@ -233,4 +235,43 @@ test('MCP creates and reads Smart and Chance timers with their native settings',
   });
   assert.match(denied.content[0].text, /Gmail Wheel access required/);
   assert.equal(String(boards.get('standard').revision), created.revision);
+});
+
+
+test('MCP saves editor settings and manages templates and timers on the same account', async t => {
+  const { keysApi, connect } = fixture();
+  const { key } = await (await keysApi('standard', { action: 'create', label: 'Agent', scope: 'timers:write' })).json();
+  const client = await connect(key);
+  t.after(() => client.close());
+  const call = (name, args) => client.callTool({ name, arguments: args });
+  const settings = { style: 'ring', color2: '#ff0000', fullscreenText: 'large',
+    loopConfig: { enabled: true }, triggers: [{ type: 'interval', intervalSec: 30, action: 'tts' }] };
+  const template = (await call('create_template', { requestId, name: 'Focus preset', durationSeconds: 120, settings })).structuredContent;
+  const id = template.template.id;
+  assert.equal((await call('list_templates', {})).structuredContent.templates[0].id, id);
+  const renamed = (await call('update_template', { id, revision: template.revision, name: 'Focus ring' })).structuredContent;
+  assert.equal((await call('get_template', { id })).structuredContent.template.name, 'Focus ring');
+  const created = (await call('create_timer', { requestId, name: 'Focus', templateId: id })).structuredContent;
+  assert.equal(created.timer.style, 'ring');
+  assert.equal(created.timer.durationSeconds, 120);
+  assert.equal(created.timer.settings.triggers[0].intervalSec, 30);
+  assert.equal(created.timer.settings.fullscreenText, 'large');
+  assert.equal(created.timer.looping, true);
+  assert.equal((await call('delete_timer', { id: created.timer.id, revision: renamed.revision })).isError, true);
+  const deleted = (await call('delete_timer', { id: created.timer.id, revision: created.revision })).structuredContent;
+  assert.equal((await call('get_timer', { id: created.timer.id })).isError, true);
+  assert.equal((await call('delete_template', { id, revision: deleted.revision })).structuredContent.deletedId, id);
+  assert.deepEqual((await call('list_templates', {})).structuredContent.templates, []);
+
+  const partialId = '8bf4b004-3a26-4e92-9e33-a513a0ac404d';
+  const partial = (await call('create_template', { requestId: partialId, name: 'Ring only',
+    fields: { f_style: 'ring', fullscreenText: 'extra' }
+  })).structuredContent;
+  const applied = (await call('create_timer', { requestId: partialId, name: 'From partial',
+    templateId: partial.template.id, durationSeconds: 90
+  })).structuredContent;
+  assert.equal(applied.timer.style, 'ring');
+  assert.equal(applied.timer.settings.fullscreenText, 'extra');
+  assert.equal(applied.timer.durationSeconds, 90);
+
 });

@@ -115,8 +115,8 @@ export function addMcpOAuth(app, { pool, oauth, verifyKey }) {
     const hidden = Object.entries(fields)
       .map(([name, value]) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`)
       .join('\n');
-    const permissions = request.scopes.includes(WRITE) ? 'View, create, and update your cloud timers.'
-      : 'View your cloud timers.';
+    const permissions = request.scopes.includes(WRITE) ? 'View, create, update, and delete your cloud timers and templates.'
+      : 'View your cloud timers and templates.';
     const duration = request.scopes.includes(OFFLINE)
       ? '<p>This client can renew access while its connection key is valid.</p>' : '';
     c.header('Content-Security-Policy',

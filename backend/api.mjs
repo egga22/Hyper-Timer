@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
 
-const WRITABLE = new Set(['timers', 'last_modified', 'Settings', 'preferences']);
+const WRITABLE = new Set(['timers', 'templates', 'last_modified', 'Settings', 'preferences']);
 const AUTH_ROUTES = new Set(['/auth/sign-in/email', '/auth/sign-up/email', '/auth/sign-out', '/auth/get-session', '/auth/change-password',
   '/auth/request-password-reset', '/auth/reset-password', '/auth/two-factor/enable', '/auth/two-factor/disable',
   '/auth/two-factor/verify-totp', '/auth/two-factor/verify-backup-code']);
@@ -15,7 +15,7 @@ const FACTOR_COOKIE = /^(?:__Secure-)?better-auth\.two_factor$/;
 export function validatePatch(body) {
   if (!body || Array.isArray(body) || typeof body !== 'object' || !Object.keys(body).length) throw new Error('Invalid update');
   if (Object.keys(body).some(k => !WRITABLE.has(k))) throw new Error('Protected or unknown field');
-  if ('timers' in body && !Array.isArray(body.timers)) throw new Error('Invalid timers');
+  for (const key of ['timers', 'templates']) if (key in body && !Array.isArray(body[key])) throw new Error('Invalid ' + key);
   for (const key of ['Settings', 'preferences']) if (key in body && (!body[key] || typeof body[key] !== 'object' || Array.isArray(body[key]))) throw new Error('Invalid settings');
   if ('last_modified' in body && (typeof body.last_modified !== 'string' || !Number.isFinite(Date.parse(body.last_modified)))) throw new Error('Invalid timestamp');
   return body;
@@ -23,7 +23,7 @@ export function validatePatch(body) {
 export function safeAccount(row) {
   // Explicit allowlist: legacy data may contain other sensitive fields.
   return { _id: row.legacy_id, email: row.email_original, Role: row.role_original,
-    timers: row.payload.timers ?? [], Settings: row.payload.Settings ?? row.payload.settings ?? row.payload.preferences,
+    timers: row.payload.timers ?? [], templates: row.payload.templates ?? [], Settings: row.payload.Settings ?? row.payload.settings ?? row.payload.preferences,
     preferences: row.payload.preferences, last_modified: row.payload.last_modified, revision: String(row.revision) };
 }
 export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = null, openaiAppsChallenge }) {
