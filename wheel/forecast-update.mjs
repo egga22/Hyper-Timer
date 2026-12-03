@@ -1,5 +1,6 @@
 import { compileForecast, stackBounds } from './model.mjs';
-import { parseWeeklyRules, spinTimes } from './schedule.mjs';
+import { autoRaces } from '../marble/planner.mjs';
+import { parseWeeklyRules, scheduledOdds, spinTimes } from './schedule.mjs';
 
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
@@ -76,14 +77,21 @@ function validateUpcomingSpins(wheel, forecast, boundary) {
   const previous = week ? previousWeeklySpin(week, offset, boundary) : first.value - wheel.interval;
   let from = previous >= nextAt ? previous : lastAt;
   let end = previous >= nextAt ? previous + total : lastEnd;
+  const marble = wheel.marble;
+  const auto = marble?.mode === 'auto' ? autoRaces([], marble.precision, 24, marble.plan) : null;
   let checked = 0;
   for (let spin = first; !spin.done; spin = upcoming.next()) {
     if (++checked > MAX_SPINS_TO_VALIDATE) {
       throw new Error('Too many scheduled spins to validate this forecast. Shorten the Wheel schedule in Hyper-Timer.');
     }
-    const bounds = stackBounds(forecast.spinOdds(from, end, spin.value), minimums);
-    if (count === 1 ? !bounds.single : count < bounds.min || count > bounds.max) {
-      throw new Error(`The saved wheel count cannot represent the forecast at ${iso(spin.value)}. Adjust the rates or edit the Wheel settings in Hyper-Timer.`);
+    const odds = scheduledOdds(forecast, from, end, spin.value);
+    if (auto) {
+      auto.races(Math.exp(odds.logGreen));
+    } else if (!marble) {
+      const bounds = stackBounds(odds, minimums);
+      if (count === 1 ? !bounds.single : count < bounds.min || count > bounds.max) {
+        throw new Error(`The saved wheel count cannot represent the forecast at ${iso(spin.value)}. Adjust the rates or edit the Wheel settings in Hyper-Timer.`);
+      }
     }
     from = spin.value;
     end = from + total;
