@@ -52,6 +52,23 @@ CREATE TABLE IF NOT EXISTS wheel_gmail_label_cache (
   PRIMARY KEY (user_id, label_id)
 );
 
+ALTER TABLE wheel_gmail_oauth ADD COLUMN IF NOT EXISTS read_messages boolean NOT NULL DEFAULT false;
+ALTER TABLE wheel_gmail_connections ADD COLUMN IF NOT EXISTS read_messages boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS wheel_gmail_examples (
+  user_id text NOT NULL REFERENCES wheel_gmail_connections(user_id) ON DELETE CASCADE,
+  gmail_address text NOT NULL,
+  timer_id text NOT NULL,
+  label_id text NOT NULL,
+  message_id text NOT NULL,
+  email jsonb NOT NULL,
+  embedding real[] NOT NULL CHECK (cardinality(embedding) = 1536),
+  interesting boolean NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revision uuid NOT NULL,
+  PRIMARY KEY (user_id, gmail_address, timer_id, label_id, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS timer_mcp_keys (
   id text NOT NULL UNIQUE,
   key_hash text PRIMARY KEY,

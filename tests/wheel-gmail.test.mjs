@@ -43,3 +43,21 @@ test('Wheel OAuth uses a per-session flow, PKCE, and an origin-checked binding',
   assert.match(bound.headers.get('set-cookie'), /Secure; HttpOnly; Path=\/; SameSite=Lax/);
   assert.equal((await app.request('/api/wheel/callback?state=' + state + '&code=example')).status, 400);
 });
+
+test('AI Gmail access explicitly requests read-only consent', async () => {
+  const app = new Hono();
+  addWheelGmail(app, {
+    pool: { query: async sql => ({ rows: sql.startsWith('SELECT role') ? [{ role_original: 'Beta Tester' }] : [] }) },
+    auth: { api: { getSession: async () => ({ user: { id: 'beta' } }) } },
+    origins: [webOrigin],
+    env: {
+      WHEEL_GOOGLE_CLIENT_ID: 'client-id', WHEEL_GOOGLE_CLIENT_SECRET: 'synthetic-secret',
+      WHEEL_GOOGLE_REDIRECT_URI: googleOrigin + '/api/wheel/callback',
+      WHEEL_GMAIL_KEY: Buffer.alloc(32, 9).toString('base64')
+    }
+  });
+  const response = await app.request('/api/wheel/connect?read=true&state=' + state, { method: 'POST' });
+  assert.equal(response.status, 200);
+  const { url } = await response.json();
+  assert.equal(new URL(url).searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.readonly');
+});

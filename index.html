@@ -135,6 +135,26 @@
             <div class="field"><label for="wheelLabel">Gmail label</label><select id="wheelLabel"></select></div>
             <button type="button" class="btn" id="wheelTestLabel">Test rule</button>
             <ul id="wheelMatches"></ul>
+            <details id="wheelGmailDecisionSection">
+              <summary>Gmail AI decisions</summary>
+              <label><input type="checkbox" id="wheelGmailDecision"> Use rated emails to decide which messages end this timer</label>
+              <div id="wheelGmailDecisionSettings" hidden>
+                <p class="note">Hyper-Timer sends message text and rated examples from this label to OpenAI. It filters common sensitive patterns before sending. API charges may apply.</p>
+                <button type="button" class="btn" id="wheelGmailReadAccess">Enable Gmail message access</button>
+                <div class="field"><label for="wheelGmailModel">OpenAI model ID</label><input id="wheelGmailModel" maxlength="100" placeholder="gpt-4.1-mini"></div>
+                <div class="field"><label for="wheelGmailCriteria">Which emails should end this timer?</label><textarea id="wheelGmailCriteria" rows="3" maxlength="2000"></textarea></div>
+                <div class="field">
+                  <label for="wheelGmailKey">OpenAI API key for this timer</label>
+                  <input type="password" id="wheelGmailKey" autocomplete="off" maxlength="512">
+                  <button type="button" class="btn" id="wheelGmailForgetKey">Forget this timer’s key</button>
+                  <p class="note" id="wheelGmailKeyStatus" role="status"></p>
+                </div>
+                <button type="button" class="btn" id="wheelGmailHistory">Load emails to rate</button>
+                <button type="button" class="btn" id="wheelGmailOlder" hidden>Older emails</button>
+                <p id="wheelGmailDecisionStatus" role="status"></p>
+                <ul id="wheelGmailHistoryList"></ul>
+              </div>
+            </details>
           </div>
           <div id="wheelRssSettings" hidden>
             <div class="field"><label for="wheelRssUrl">Feed URL</label><input type="url" id="wheelRssUrl" placeholder="https://example.com/feed.xml" maxlength="2048"></div>
@@ -831,6 +851,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=17" defer></script>
-<script src="script.js?v=40" defer></script>
+<script src="script.js?v=41" defer></script>
 </body>
 </html>
