@@ -1039,6 +1039,12 @@ export function attachWheel(card, onContinue) {
   details.className = 'wheel-details';
   const odds = document.createElement('div');
   odds.className = 'wheel-odds';
+  const chanceSlot = document.createElement('span');
+  chanceSlot.className = 'fixed-percentage';
+  chanceSlot.dataset.widthSample = '>99.999999%';
+  const chance = document.createElement('span');
+  chanceSlot.append(chance);
+  odds.append('Chance this spin ', chanceSlot);
   const countdown = document.createElement('div');
   countdown.className = 'wheel-countdown';
   const progress = document.createElement('canvas');
@@ -1059,7 +1065,7 @@ export function attachWheel(card, onContinue) {
   display.append(stack, details);
   card.append(display);
   observeWheelLayout(card, display, stack, details);
-  views.set(card, { stack, odds, countdown, progress, status, speed, continuation });
+  views.set(card, { stack, chance, countdown, progress, status, speed, continuation });
 }
 
 const playbackAccounts = new Map();
@@ -1151,7 +1157,7 @@ function showWaitingOdds(view, run, smooth) {
         angles[i] === state.scheduledAngles[i]) &&
       COLORS.every(color => entry.config.colors[color] === config.colors[color]))) {
     makeStack(view.stack, next, config.colors, state.scheduledAngles);
-    view.odds.textContent = 'Chance this spin ' + percent(nextChance);
+    view.chance.textContent = percent(nextChance);
     return;
   }
 
@@ -1204,8 +1210,8 @@ function showWaitingOdds(view, run, smooth) {
       positionWheel(rendered, angle + rotation * progress);
       resizeWheel(rendered, fraction, progress < .5 ? from : to);
     });
-    const caption = 'Chance this spin ' + percent(interpolate(previousChance, nextChance, progress));
-    if (view.odds.textContent !== caption) view.odds.textContent = caption;
+    const chance = percent(interpolate(previousChance, nextChance, progress));
+    if (view.chance.textContent !== chance) view.chance.textContent = chance;
     if (progress < 1) requestAnimationFrame(paint);
   }
   paint();
@@ -1278,7 +1284,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         const { outcome } = entryMotion(run, entry);
         const angles = state.lastEntry ? state.angles ?? state.scheduledAngles : entry.from;
         makeStack(view.stack, outcome, config.colors, angles ?? []);
-        view.odds.textContent = 'Chance this spin ' + percent(Math.exp(odds.logGreen));
+        view.chance.textContent = percent(Math.exp(odds.logGreen));
       }
     }
     if (run.nextAt > now && !queued && !state.terminal) {
@@ -1312,7 +1318,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     if (liveAt !== null && now < liveAt) return;
     run.playing = entry;
     Promise.all(active.map(view => {
-      view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
+      view.chance.textContent = percent(Math.exp(entry.odds.logGreen));
       view.shownAt = null;
       return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused, liveAt);
     })).then(results => {
