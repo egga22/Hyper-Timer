@@ -554,7 +554,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#templateFieldList [value="f_hours"]').isChecked(), false);
     await page.keyboard.press('Escape');
     if (!(await page.locator('#templateLibrary').isVisible())) await page.locator('#tplBtn').click();
-    await partial.getByRole('button', { name: 'Use' }).click();
+    await partial.getByRole('button', { name: 'Use', exact: true }).click();
     assert.equal(await page.locator('#f_minutes').inputValue(), '42');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
