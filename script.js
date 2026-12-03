@@ -1091,23 +1091,25 @@
   }
 
   const formatPresetPicker = $("#formatPreset");
+  const accountFormatPicker = $("#accountFormatPreset");
+  const accountFormatUnits = $("#accountFormatUnits");
   const formatPresetName = $("#formatPresetName");
-  const DEFAULT_FORMAT_PRESETS = [...f.units.options].filter(option => option.value !== "custom")
+  const CUSTOM_TIMER_FORMAT = "";
+  const CURRENT_TIMER_FORMAT = "__current";
+  const DEFAULT_FORMAT_PRESETS = [...accountFormatUnits.options].filter(option => option.value !== "custom")
     .map(option => ({ id: option.value, name: option.textContent, units: option.value }));
 
   function formatPresetList() {
     return userPreferences.formatPresets ?? DEFAULT_FORMAT_PRESETS;
   }
 
-  function renderFormatPresets(selected = "") {
-    formatPresetPicker.replaceChildren(new Option("Current format", ""), ...formatPresetList()
-      .map(preset => new Option(preset.name, preset.id)));
+  function renderTimerFormats(selected) {
+    formatPresetPicker.replaceChildren(...formatPresetList().map(preset => new Option(preset.name, preset.id)),
+      new Option("Custom", CUSTOM_TIMER_FORMAT));
+    if (selected === CURRENT_TIMER_FORMAT) {
+      formatPresetPicker.prepend(new Option("Current format", CURRENT_TIMER_FORMAT));
+    }
     formatPresetPicker.value = selected;
-    const index = formatPresetList().findIndex(preset => preset.id === selected);
-    formatPresetName.value = formatPresetList()[index]?.name || "";
-    $("#formatPresetUpdate").disabled = $("#formatPresetDelete").disabled = index < 0;
-    $("#formatPresetUp").disabled = index < 1;
-    $("#formatPresetDown").disabled = index < 0 || index === formatPresetList().length - 1;
   }
 
   function loadTimerFormat(format) {
@@ -1117,7 +1119,7 @@
     const match = formatPresetList().find(preset => preset.units === f.units.value
       && (preset.units !== "custom" || preset.format === f.format.value)
       && (preset.units !== "autopct" || percentageDigits(preset.percentDigits) === percentageDigits(format.percentDigits)));
-    renderFormatPresets(match?.id);
+    renderTimerFormats(match?.id ?? (f.units.value === "custom" ? CUSTOM_TIMER_FORMAT : CURRENT_TIMER_FORMAT));
   }
 
   formatPresetPicker.onchange = () => {
@@ -1126,23 +1128,53 @@
       f.units.value = preset.units;
       f.format.value = resolveFormatForUnits(preset.units, preset.format);
       $("#percentDigits").value = percentageDigits(preset.percentDigits);
+    } else if (formatPresetPicker.value === CUSTOM_TIMER_FORMAT) {
+      f.units.value = "custom";
+      f.format.value = resolveCustomFormatValue(f.format.value);
     }
-    renderFormatPresets(preset?.id);
+    renderTimerFormats(formatPresetPicker.value);
     updateStyleUI();
+    $("#formatSettings").open = f.units.value === "custom" || f.units.value === "autopct";
   };
+
+  function showAccountFormatFields() {
+    $("#accountFormatDigitsRow").hidden = accountFormatUnits.value !== "autopct";
+    $("#accountFormatTokensRow").hidden = accountFormatUnits.value !== "custom";
+  }
+
+  function renderAccountFormats(selected = "") {
+    const presets = formatPresetList();
+    const index = presets.findIndex(preset => preset.id === selected);
+    const preset = presets[index];
+    accountFormatPicker.replaceChildren(new Option("New preset", ""), ...presets
+      .map(item => new Option(item.name, item.id)));
+    accountFormatPicker.value = preset?.id ?? "";
+    formatPresetName.value = preset?.name ?? "";
+    accountFormatUnits.value = preset?.units ?? "custom";
+    $("#accountFormatTokens").value = resolveFormatForUnits(accountFormatUnits.value, preset?.format);
+    $("#accountFormatDigits").value = percentageDigits(preset?.percentDigits);
+    $("#formatPresetUpdate").disabled = $("#formatPresetDelete").disabled = index < 0;
+    $("#formatPresetUp").disabled = index < 1;
+    $("#formatPresetDown").disabled = index < 0 || index === presets.length - 1;
+    showAccountFormatFields();
+  }
+
+  accountFormatPicker.onchange = () => renderAccountFormats(accountFormatPicker.value);
+  accountFormatUnits.onchange = showAccountFormatFields;
 
   for (const action of ["Add", "Update", "Delete", "Up", "Down"]) {
     $("#formatPreset" + action).onclick = () => {
       const presets = [...formatPresetList()];
-      let selected = formatPresetPicker.value;
+      let selected = accountFormatPicker.value;
       const index = presets.findIndex(preset => preset.id === selected);
       if (action === "Add" || action === "Update") {
         const name = formatPresetName.value.trim();
         if (!name) { formatPresetName.focus(); return; }
         if (action === "Add") selected = uid("fmt_");
-        const preset = { id: selected, name, units: f.units.value,
-          format: resolveFormatForUnits(f.units.value, f.format.value),
-          percentDigits: percentageDigits($("#percentDigits").value) };
+        const units = accountFormatUnits.value;
+        const preset = { id: selected, name, units,
+          format: resolveFormatForUnits(units, $("#accountFormatTokens").value),
+          percentDigits: percentageDigits($("#accountFormatDigits").value) };
         if (action === "Add") presets.push(preset);
         else presets[index] = preset;
       } else if (action === "Delete") {
@@ -1154,7 +1186,7 @@
       }
       userPreferences.formatPresets = presets;
       savePreferencesForCurrentUser();
-      renderFormatPresets(selected);
+      renderAccountFormats(selected);
       if (currentUser) pushPreferencesToCloud().catch(() => {});
     };
   }
@@ -2026,6 +2058,7 @@
       wheelOddsDefault: $("#settingsWheelOddsDefault").value,
       wheelOddsOverrides: $("#settingsWheelOddsOverrides").checked,
       defaultStyle: settingsDefaultStyle.value,
+      formatPresets: userPreferences.formatPresets,
       defaultUnits: settingsDefaultUnits.value,
       autoDisplayMode: settingsAutoUnitsMode ? settingsAutoUnitsMode.value : undefined,
       defaultCustomFormat: settingsCustomFormat ? settingsCustomFormat.value : undefined
@@ -2059,6 +2092,7 @@
       wheelOddsDefault: $("#settingsWheelOddsDefault").value,
       wheelOddsOverrides: $("#settingsWheelOddsOverrides").checked,
       defaultStyle: settingsDefaultStyle.value,
+      formatPresets: userPreferences.formatPresets,
       defaultUnits: settingsDefaultUnits.value,
       autoDisplayMode: settingsAutoUnitsMode ? settingsAutoUnitsMode.value : undefined,
       defaultCustomFormat: settingsCustomFormat ? settingsCustomFormat.value : undefined
@@ -3081,6 +3115,7 @@
     }
     customFormatRow.classList.toggle("invisible", wheelSelected || f.units.value !== "custom");
     $("#percentDigitsRow").hidden = wheelSelected || f.units.value !== "autopct";
+    $("#formatSettings").hidden = wheelSelected || !["custom", "autopct"].includes(f.units.value);
     if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
       $("#wheelEditor").dataset.open = "true";
       prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
@@ -3409,7 +3444,7 @@
     f.name.value = (editingTemplate ? template.name : draft.name)||""; f.mode.value=draft.style === "wheel" ? "chance" : draft.mode || "duration"; f.style.value=draft.style||"bar"; f.color.value=draft.color||"#6c7bff";
     if (f.color2) f.color2.value = draft.color2 || draft.color || "#6c7bff";
     loadTimerFormat(draft);
-    $("#formatSettings").open = false;
+    $("#formatSettings").open = f.units.value === "custom";
     f.ring_thickness.value=draft.ring_thickness??10; f.ease.value=draft.ease||"linear"; f.tick.value=draft.tick??100; f.ms.value=draft.ms||"off";
     f.mb_bars.value = draft.mb_bars ?? ""; f.mb_ticks.value = draft.mb_ticks ?? ""; if (f.letters_n) f.letters_n.value = draft.letters_n ?? "";
     f.lettersSubanimation.value = normalizeSubanimation(draft.lettersSubanimation);
@@ -3653,6 +3688,7 @@
   }
 
   function openSettingsDialog() {
+    renderAccountFormats();
     if (!settingsDialog) return;
     updateUIForLoginState();
     refreshFullscreenControls();

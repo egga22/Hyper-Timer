@@ -189,18 +189,7 @@
       </div>
       <details id="formatSettings" data-visual-field="f_units">
         <summary>Time format settings</summary>
-        <div class="field">          <label for="f_units">Format type</label>
-          <select id="f_units">
-            <option value="auto">Auto</option>
-            <option value="autopct">Auto with percentage</option>
-            <option value="d">Days only</option>
-            <option value="dhm">Days + hours + minutes</option>
-            <option value="hms">Hours:Minutes:Seconds</option>
-            <option value="ms">Minutes:Seconds</option>
-            <option value="s">Seconds only</option>
-            <option value="custom">Custom tokens</option>
-          </select>
-        </div>
+        <input type="hidden" id="f_units" value="auto">
         <div id="percentDigitsRow" class="field" hidden>
           <label for="percentDigits">Percentage decimal places</label>
           <input id="percentDigits" type="number" min="0" max="6" value="0">
@@ -210,14 +199,6 @@
         <input id="f_format" type="text" placeholder="{HH}:{mm}:{ss}">
         <div class="note">Tokens include {auto}, {d}, {dhm}, {hms}, {ms}, {s}, {DD}, {HH}, {mm}, {ss}, {ms3}, {totalD}, {totalH}, {totalm}, {totals}, {name}, and {percent:2}% for two decimal places.</div>
       </div>
-        <div class="field"><label for="formatPresetName">Preset name</label><input id="formatPresetName" maxlength="80"></div>
-        <div class="settings-actions">
-          <button type="button" class="btn" id="formatPresetAdd">Create preset</button>
-          <button type="button" class="btn" id="formatPresetUpdate">Update preset</button>
-          <button type="button" class="btn" id="formatPresetUp">Move up</button>
-          <button type="button" class="btn" id="formatPresetDown">Move down</button>
-          <button type="button" class="btn" id="formatPresetDelete">Delete preset</button>
-        </div>
       </details>
       <details id="advancedVisuals">
         <summary>Advanced visuals</summary>
@@ -543,6 +524,43 @@
           <button class="btn primary" type="button" id="settingsSignupBtn">Sign Up</button>
         </div>
       </div>
+      <details class="settings-section" id="accountTimeFormats">
+        <summary>Time format presets</summary>
+        <div class="field">
+          <label for="accountFormatPreset">Preset</label>
+          <select id="accountFormatPreset"></select>
+        </div>
+        <div class="field">
+          <label for="accountFormatUnits">Format type</label>
+          <select id="accountFormatUnits">
+            <option value="auto">Auto</option>
+            <option value="autopct">Auto with percentage</option>
+            <option value="d">Days only</option>
+            <option value="dhm">Days + hours + minutes</option>
+            <option value="hms">Hours:Minutes:Seconds</option>
+            <option value="ms">Minutes:Seconds</option>
+            <option value="s">Seconds only</option>
+            <option value="custom">Custom tokens</option>
+          </select>
+        </div>
+        <div id="accountFormatDigitsRow" class="field" hidden>
+          <label for="accountFormatDigits">Percentage decimal places</label>
+          <input id="accountFormatDigits" type="number" min="0" max="6" value="0">
+        </div>
+        <div id="accountFormatTokensRow" class="field" hidden>
+          <label for="accountFormatTokens">Custom time format</label>
+          <input id="accountFormatTokens" placeholder="{HH}:{mm}:{ss}">
+          <div class="note">Use tokens such as {auto}, {HH}:{mm}:{ss}, and {percent:2}%.</div>
+        </div>
+        <div class="field"><label for="formatPresetName">Preset name</label><input id="formatPresetName" maxlength="80"></div>
+        <div class="settings-actions">
+          <button type="button" class="btn" id="formatPresetAdd">Create preset</button>
+          <button type="button" class="btn" id="formatPresetUpdate">Update preset</button>
+          <button type="button" class="btn" id="formatPresetUp">Move up</button>
+          <button type="button" class="btn" id="formatPresetDown">Move down</button>
+          <button type="button" class="btn" id="formatPresetDelete">Delete preset</button>
+        </div>
+      </details>
       <div id="settingsSignedIn" class="settings-section invisible">
         <div class="settings-summary">
           <div class="note">Signed in as</div>
@@ -820,6 +838,6 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=17" defer></script>
-<script src="script.js?v=34" defer></script>
+<script src="script.js?v=37" defer></script>
 </body>
 </html>
