@@ -365,6 +365,7 @@ export function setupEditor() {
   let templateDefaults;
   let templateReference;
   let isTemplateEditor;
+  let showTemplateLabels;
   let labelLoad = 0;
   async function loadLabels(selected = field('Label').value || editing?.wheel?.label) {
     const call = ++labelLoad;
@@ -393,7 +394,7 @@ export function setupEditor() {
     const rss = field('TriggerType').value === 'rss';
     field('GmailSettings').hidden = rss;
     field('RssSettings').hidden = !rss;
-    if (!rss && !isTemplateEditor && !field('Label').options.length) void loadLabels(editing?.wheel?.label);
+    if (!rss && (!isTemplateEditor || showTemplateLabels) && !field('Label').options.length) void loadLabels(editing?.wheel?.label);
   }
   field('TriggerType').onchange = updateTrigger;
   const updateAi = () => { field('RssAiSettings').hidden = !field('RssAi').checked; };
@@ -505,10 +506,11 @@ export function setupEditor() {
     previewWedges();
   }
   return {
-    open(timer, userId, template, editingTemplate, gmailAllowed) {
+    open(timer, userId, template, editingTemplate, gmailAllowed, includeLabels = false) {
       editing = timer;
       owner = userId;
       isTemplateEditor = editingTemplate;
+      showTemplateLabels = includeLabels;
       const settings = timer?.wheel || template;
       const now = Date.now();
       const cutoff = template ? Math.ceil((now + template.cutoffAfter) / 1000) * 1000 : settings?.cutoff;
@@ -556,6 +558,7 @@ export function setupEditor() {
       updateTrigger();
     },
     loadAppearance,
+    loadLabels,
     template(countdownSettings) {
       return makeWheelTemplate({ ...readEditor(null, true, { now: templateReference, templateDefaults }), countdownSettings });
     },
