@@ -492,7 +492,8 @@
   let wheelClient;
   let wheelEditor;
   let wheelLoading;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=25");
+  let wheelPreparation;
+  const loadWheelClient = () => import("./wheel/client.mjs?v=26");
   function canUseWheel() {
     return !!currentUser;
   }
@@ -508,7 +509,8 @@
     await wheelLoading;
     if (editor.open && f.style.value === "wheel" && canUseWheel()) {
       wheelEditor.open(timer, currentUser.id, editId ? null : editorSourceTemplate?.wheel, editingTemplate,
-        WHEEL_ROLES.has(getCurrentRole().toLowerCase()));
+        WHEEL_ROLES.has(getCurrentRole().toLowerCase()), editingTemplate && !editorSourceTemplate?.wheel);
+      if (!editId) loadOptionalTemplateFields(editorSourceTemplate, { wheelOnly: true });
     }
   }
 
@@ -2222,6 +2224,7 @@
   }
 
   function migrateTemplate(tpl){
+    if (tpl.fields) return tpl;
     const out = {...tpl};
     out.color = normalizeColorString(out.color);
     out.color2 = normalizeColorString(out.color2, out.color);
@@ -2886,7 +2889,9 @@
   async function saveTemplateFromTimer(t){
     if (t.style === "wheel" && (!canUseWheel() || !t.wheel)) return;
     if (t.style === "pro") ensureProSplitState(t);
-    const tpl = { id:uid("tpl_"), style:t.style, color:t.color, color2:t.color2, units:t.units, stack:t.stack, percentDigits:t.percentDigits, format: resolveFormatForUnits(t.units, t.format),
+    const tpl = { id:uid("tpl_"), mode:t.mode, duration:t.duration, targetMs:t.targetMs,
+      startOverrideMs:t.startOverrideMs, startOverridePct:t.startOverridePct,
+      smartMethod:t.smartMethod, smartUrl:t.smartUrl, loopConfig:t.loopConfig, style:t.style, color:t.color, color2:t.color2, units:t.units, stack:t.stack, percentDigits:t.percentDigits, format: resolveFormatForUnits(t.units, t.format),
       awakeFullscreen:t.awakeFullscreen, awakeBoard:t.awakeBoard, fullscreenPlacement:t.fullscreenPlacement,
       fullscreenText:t.fullscreenText, fullscreenControls:t.fullscreenControls,
       ring_thickness:t.ring_thickness, ease:t.ease, tick:t.tick, ms:t.ms, dotsCount:t.dotsCount, mb_bars:t.mb_bars, mb_ticks:t.mb_ticks, letters_n:t.letters_n, lettersSubanimation: normalizeSubanimation(t.lettersSubanimation),
@@ -2910,7 +2915,7 @@
     if (!templates.length) templateMenu.textContent = "No templates yet.";
     templates.forEach((tpl, index)=>{
       const row=document.createElement("div"); row.className="template-item";
-      const meta=`<div class='note'>${escapeHtml(tpl.style)} • ${escapeHtml(tpl.units)} • ${(tpl.triggers?.length||0)} trig</div>`;
+      const meta=`<div class='note'>${escapeHtml(tpl.style || tpl.fields?.f_style || "Custom")} • ${escapeHtml(tpl.units || tpl.fields?.f_units || "Optional fields")} • ${(tpl.triggers?.length||0)} trig</div>`;
       row.innerHTML=`<div style='display:flex;justify-content:space-between;gap:8px;align-items:center'><div>${escapeHtml(tpl.name)}</div><div><button class='btn' data-act='use'>Use</button> <button class='btn' data-act='edit'>Edit</button> <button class='btn' data-act='del'>Delete</button></div></div>${meta}`;
       row.querySelector("[data-act='use']").addEventListener("click", (e)=>{
         e.stopPropagation();
@@ -3067,7 +3072,7 @@
     const wheelAllowed = canUseWheel();
     const wheelSelected = styleVal === "wheel";
     $("#wheelEditor").hidden = $("#wheelVisuals").hidden = !wheelSelected || !wheelAllowed;
-    $("#timerTriggers").hidden = $("#timerCompletion").hidden = wheelSelected;
+    $("#timerTriggers").hidden = $("#timerCompletion").hidden = wheelSelected && !editingTemplate;
     $("#timerStackOptions").hidden = styleVal !== "multibar";
     timerStackEditor.refresh();
     const applicable = {
@@ -3080,10 +3085,10 @@
       field.hidden = !applicable[field.dataset.visualField].includes(styleVal);
     }
     customFormatRow.classList.toggle("invisible", wheelSelected || f.units.value !== "custom");
-    $("#percentDigitsRow").hidden = wheelSelected || f.units.value !== "autopct";
+    $("#percentDigitsRow").hidden = !editingTemplate && (wheelSelected || f.units.value !== "autopct");
     if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
       $("#wheelEditor").dataset.open = "true";
-      prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
+      wheelPreparation = prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
         $("#wheelEditorStatus").textContent = error.message;
       });
     } else if (!wheelSelected) delete $("#wheelEditor").dataset.open;
@@ -3351,6 +3356,139 @@
     return hasTimerFullscreenOverride ? readFullscreenControls($("#timerFullscreenControls")) : null;
   }
 
+  const templateValueFields = new Map($$("input[id], select[id], textarea[id]", editor)
+    .filter(input => !["button", "file", "password", "range"].includes(input.type) &&
+      (input.id.startsWith("f_") || input.id.startsWith("wheel") ||
+        ["percentDigits", "fullscreenPlacement", "fullscreenText", "timerAwakeFullscreen", "timerAwakeBoard"].includes(input.id)) &&
+      !["f_name", "wheelTemporary"].includes(input.id))
+    .map(input => [input.id, input]));
+  const templateExtras = {
+    triggers: "Triggers",
+    doneSoundDataUrl: "Completion sound",
+    stack: "Stack layout and animations",
+    lettersSubanimationSettings: "Letters subanimation settings",
+    countdownSettings: "Wheel subanimation settings",
+    fullscreenControls: "Full-screen controls",
+    shortTermEvents: "Short-term events",
+    weeklyDays: "Weekly repeat days"
+  };
+
+  function showTemplateFieldList(template) {
+    const section = $("#templateFields");
+    section.hidden = !editingTemplate;
+    section.open = editingTemplate;
+    const included = template?.fields || {};
+    const legacyKeys = { f_units: "units", f_style: "style", f_format: "format", f_doneTts: "doneTts",
+      wheelCountdown: "countdown", wheelCutoff: "cutoffAfter", wheelForecast: "model",
+      f_days: "duration", f_hours: "duration", f_minutes: "duration", f_seconds: "duration",
+      f_when: "targetMs", f_startWhen: "startOverrideMs", f_startPct: "startOverridePct" };
+    const hasLegacyField = key => {
+      if (!template?.id || template.fields) return false;
+      const property = legacyKeys[key] || (key.startsWith("f_") ? key.slice(2) : key);
+      return template[property] !== undefined || Object.hasOwn(template.wheel || {}, property) ||
+        (key === "f_mode" && template.style === "wheel");
+    };
+    const checks = [...templateValueFields].map(([key, input]) => [
+      key, input.labels?.[0]?.textContent.trim() || input.getAttribute("aria-label") || key
+    ]).concat(Object.entries(templateExtras));
+    $("#templateFieldList").replaceChildren(...checks.map(([key, name]) => {
+      const label = document.createElement("label");
+      const check = Object.assign(document.createElement("input"), {
+        type: "checkbox", value: key, checked: Object.hasOwn(included, key) || hasLegacyField(key),
+        defaultChecked: Object.hasOwn(included, key) || hasLegacyField(key)
+      });
+      if (key === "wheelLabel") check.onchange = () => {
+        if (check.checked && f.style.value === "wheel" && $("#wheelTriggerType").value === "gmail" &&
+          WHEEL_ROLES.has(getCurrentRole().toLowerCase())) wheelEditor?.loadLabels();
+      };
+      label.append(check, " " + name);
+      return label;
+    }));
+  }
+
+  function loadOptionalTemplateFields(template, { wheelOnly = false } = {}) {
+    if (!template?.fields) return;
+    const { fields } = template;
+    const wheelField = key => key.startsWith("wheel") || key === "countdownSettings";
+    for (const [key, value] of Object.entries(fields)) {
+      if (wheelField(key) !== wheelOnly) continue;
+      const input = templateValueFields.get(key);
+      if (!input || (key === "f_mode" && value === "chance" && !canUseWheel()) ||
+        (key === "wheelTriggerType" && value === "gmail" && !WHEEL_ROLES.has(getCurrentRole().toLowerCase()))) continue;
+      if (input.type === "checkbox") input.checked = value === true;
+      else input.value = value;
+    }
+    if (wheelOnly) {
+      if (Object.hasOwn(fields, "countdownSettings")) {
+        wheelCountdownEditor.load(fields.countdownSettings, { color: f.color.value, color2: f.color2.value });
+      }
+      for (const id of ["wheelTriggerType", "wheelRssAi", "wheelCountdown"]) $("#" + id).dispatchEvent(new Event("change"));
+      if (Object.hasOwn(fields, "wheelLabel") && $("#wheelTriggerType").value === "gmail" &&
+        WHEEL_ROLES.has(getCurrentRole().toLowerCase())) wheelEditor?.loadLabels(fields.wheelLabel);
+      return;
+    }
+    if (!Object.hasOwn(fields, "f_mode") && fields.f_style === "wheel" && canUseWheel()) f.mode.value = "chance";
+    if (Object.hasOwn(fields, "stack")) timerStackEditor.load(fields.stack, fields);
+    if (Object.hasOwn(fields, "lettersSubanimationSettings")) lettersSubanimationEditor.load(fields.lettersSubanimationSettings, {});
+    if (Object.hasOwn(fields, "fullscreenControls")) {
+      hasTimerFullscreenOverride = Array.isArray(fields.fullscreenControls);
+      fillFullscreenControls($("#timerFullscreenControls"), effectiveFullscreenControls(fields));
+    }
+    if (Object.hasOwn(fields, "shortTermEvents")) shortTermEventsDraft = cloneShortTermEvents(fields.shortTermEvents);
+    if (Object.hasOwn(fields, "weeklyDays")) {
+      for (const input of $$("input", f.loopWeeklyDays)) input.checked = fields.weeklyDays.includes(input.value);
+    }
+    if (Object.hasOwn(fields, "triggers") || Object.hasOwn(fields, "doneSoundDataUrl")) {
+      templateAlertSource = { ...fields,
+        triggers: fields.triggers ?? timers.find(timer => timer.id === editId)?.triggers,
+        doneSoundDataUrl: Object.hasOwn(fields, "doneSoundDataUrl") ? fields.doneSoundDataUrl :
+          timers.find(timer => timer.id === editId)?.doneSoundDataUrl };
+      if (Object.hasOwn(fields, "triggers")) renderTrList(fields.triggers);
+      if (Object.hasOwn(fields, "doneSoundDataUrl")) f.doneSound.value = "";
+    }
+    if (["f_units", "f_format", "percentDigits"].some(key => Object.hasOwn(fields, key))) {
+      loadTimerFormat({ units: f.units.value, format: f.format.value, percentDigits: $("#percentDigits").value });
+    }
+    f.mode.dispatchEvent(new Event("change"));
+    f.lettersSubanimation.dispatchEvent(new Event("change"));
+    updateLoopingMonthlyModeFields();
+    updateShortTermSummary();
+    previewFullscreenLayout();
+  }
+
+  async function saveOptionalTemplate(update) {
+    const included = new Set($$("#templateFieldList input:checked").map(input => input.value));
+    const fields = {};
+    for (const [key, input] of templateValueFields) {
+      if (included.has(key)) fields[key] = input.type === "checkbox" ? input.checked : input.value;
+    }
+    if (included.has("stack")) fields.stack = timerStackEditor.read().stack ?? null;
+    if (included.has("lettersSubanimationSettings")) fields.lettersSubanimationSettings = lettersSubanimationEditor.read();
+    if (included.has("countdownSettings")) fields.countdownSettings = wheelCountdownEditor.read();
+    if (included.has("fullscreenControls")) fields.fullscreenControls = readTimerFullscreenOverride();
+    if (included.has("shortTermEvents")) fields.shortTermEvents = cloneShortTermEvents(shortTermEventsDraft);
+    if (included.has("weeklyDays")) fields.weeklyDays = $$("input:checked", f.loopWeeklyDays).map(input => input.value);
+    if (included.has("triggers")) fields.triggers = await collectTrEntries(
+      new Map(((templateAlertSource || editorSourceTemplate)?.triggers || []).map(trigger => [trigger.id, trigger])));
+    if (included.has("doneSoundDataUrl")) {
+      fields.doneSoundDataUrl = (templateAlertSource || editorSourceTemplate)?.doneSoundDataUrl ?? null;
+      if (f.doneSound.files[0]) fields.doneSoundDataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(f.doneSound.files[0]);
+      });
+    }
+    const id = (update && editorSourceTemplate.id) || uid("tpl_");
+    const name = f.name.value.trim() || "Template";
+    const record = { id, name: !update && name === editorSourceTemplate.name ? name + " copy" : name, fields };
+    if (templates.some(item => item.id === id)) templates = templates.map(item => item.id === id ? record : item);
+    else templates.push(record);
+    saveTemplates();
+    editor.close();
+    openTemplateMenu();
+  }
+
   function openEditor(id=null, template=null, editTemplate=false){
     if (template?.style === "wheel" && !canUseWheel()) return;
     delete $("#wheelEditor").dataset.open;
@@ -3359,6 +3497,8 @@
     editorSourceTemplate = template || templates.find(item => item.id === timers.find(timer => timer.id === id)?.sourceTemplateId);
     editingTemplate = editTemplate;
     editor.classList.toggle("editing-template", editTemplate);
+    editor.classList.toggle("editing-legacy-wheel-template", editTemplate && !!template?.wheel);
+    showTemplateFieldList(template);
     f.doneSound.value = "";
     $("#editorNameLabel").textContent = editTemplate ? "Template name" : "Name";
     $("#saveTplBtn").hidden = editTemplate;
@@ -3380,7 +3520,9 @@
     const draftStyle = template?.style || getDefaultTimerStyle();
     const draftUnits = template?.units || getDefaultTimerUnits();
     const draft = id ? timers.find(x=>x.id===id) : {
-      id: uid("t_"), name:"", mode:"duration", style: draftStyle, color: template?.color || "#6c7bff",
+      id: uid("t_"), name:"", mode:template?.mode || "duration", duration:template?.duration, targetMs:template?.targetMs,
+      startOverrideMs:template?.startOverrideMs, startOverridePct:template?.startOverridePct,
+      style: draftStyle, color: template?.color || "#6c7bff",
       color2: template?.color2 || template?.color || "#6c7bff",
       wheel: template?.wheel,
       awakeFullscreen: template?.awakeFullscreen,
@@ -3394,7 +3536,7 @@
       dotsCount: template?.dotsCount ?? 60, mb_bars: template?.mb_bars ?? null, mb_ticks: template?.mb_ticks ?? null, letters_n: template?.letters_n ?? null, lettersSubanimation: template?.lettersSubanimation,
       lettersSubanimationSettings: template?.lettersSubanimationSettings, stack: template?.stack,
       triggers: template?.triggers || [], doneSoundDataUrl: template?.doneSoundDataUrl || null, doneTts: template?.doneTts || "", prestigeLevel:0,
-      smartMethod: "manifold", smartUrl: ""
+      smartMethod: template?.smartMethod || "manifold", smartUrl: template?.smartUrl || ""
     };
 
     editorTimerSignature = id && currentUser?.agentConnections ? timerSyncIndex([draft]).get(String(id)) : undefined;
@@ -3492,11 +3634,12 @@
     });
     updateLoopingMonthlyModeFields();
 
-    if (f.mode.value === "duration"){
+    if (f.mode.value === "duration" || editingTemplate){
       const ms = draft.duration ?? 60000;
       const ds=Math.floor(ms/86400000), hs=Math.floor(ms/3600000)%24, ms2=Math.floor(ms/60000)%60, ss=Math.floor(ms/1000)%60;
       f.days.value=ds; f.hours.value=hs; f.minutes.value=ms2; f.seconds.value=ss;
-    }else{
+    }
+    if (f.mode.value !== "duration" || editingTemplate){
       try{ const dt=(typeof draft.targetMs==="number" && draft.targetMs>0) ? new Date(draft.targetMs) : new Date(Date.now()+3600000); f.when.value = toLocalDatetime(dt);}catch(e){ f.when.value=""; }
     }
 
@@ -3528,6 +3671,7 @@
     }
     toggleMode();
     f.mode.onchange = toggleMode;
+    loadOptionalTemplateFields(template);
 
     try{ editor.showModal ? editor.showModal() : editor.setAttribute("open",""); } catch(e){ editor.setAttribute("open",""); }
   }
@@ -4094,6 +4238,8 @@
   // --- END: Authentication and Sync Functions ---
 
   async function saveEditorTemplate(update = false) {
+    if (editingTemplate && (!editorSourceTemplate.id || editorSourceTemplate.fields ||
+      $$("#templateFieldList input").some(input => input.checked !== input.defaultChecked))) return saveOptionalTemplate(update);
     const isWheel = f.style.value === "wheel";
     let wheel;
     if (isWheel) {
@@ -4114,6 +4260,9 @@
       });
     }
     const tpl = {
+      mode: source?.mode, duration: source?.duration, targetMs: source?.targetMs,
+      startOverrideMs: source?.startOverrideMs, startOverridePct: source?.startOverridePct,
+      smartMethod: source?.smartMethod, smartUrl: source?.smartUrl, loopConfig: source?.loopConfig,
       awakeFullscreen: $("#timerAwakeFullscreen").value,
       awakeBoard: $("#timerAwakeBoard").checked,
       fullscreenPlacement: $("#fullscreenPlacement").value,
@@ -5911,6 +6060,14 @@
     const template = templates.find(item => item.id === templatePicker.value);
     const isWheel = f.style.value === "wheel";
     const wheelTemplate = template?.style === "wheel";
+    $("#legacyTemplateGroups").hidden = !!template?.fields;
+    if (template?.fields) {
+      const restricted = (template.fields.f_style === "wheel" || template.fields.f_mode === "chance") && !canUseWheel();
+      $("#templateApplySave").disabled = restricted || !Object.keys(template.fields).length;
+      $("#templateApplySummary").textContent = restricted ? "Sign in to apply this Chance template." :
+        "Only fields included in the template will be loaded. Save the timer to apply them.";
+      return;
+    }
     const alerts = applyDialog.querySelector('[value="alerts"]');
     alerts.disabled = isWheel || wheelTemplate;
     if (alerts.disabled) alerts.checked = false;
@@ -5925,9 +6082,20 @@
       : "Timing fields stay as set in the editor. Save the timer to apply these changes.";
   }
   applyDialog.addEventListener("change", describeTemplateApply);
-  $("#templateApplySave").addEventListener("click", () => {
+  $("#templateApplySave").addEventListener("click", async () => {
     const template = templates.find(item => item.id === templatePicker.value);
     if (!template || $("#templateApplySave").disabled) return;
+    if (template.fields) {
+      loadOptionalTemplateFields(template);
+      if (f.style.value === "wheel" && canUseWheel()) {
+        await wheelPreparation;
+        if (editor.open && f.style.value === "wheel") loadOptionalTemplateFields(template, { wheelOnly: true });
+      }
+      $("#timerTemplateStaged").textContent = `Loaded settings from ${template.name}. Save to apply them.`;
+      $("#timerTemplateStaged").hidden = false;
+      applyDialog.close();
+      return;
+    }
     const groups = templateGroups();
     if (groups.includes("appearance")) {
       templateAppearanceSource = template;
