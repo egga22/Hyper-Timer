@@ -338,3 +338,8 @@ button.pill{background:transparent; cursor:pointer}
 .card:is(:fullscreen, .fullscreen-fallback)[data-display-style="wheel"] .wheel-display { box-sizing: border-box; padding: 52px 14px 14px; }
 
 .wheel-display [hidden], #editor [hidden] { display: none !important; }
+
+.layout-preview[data-text="none"] .layout-sample,
+:is(.card:fullscreen,.card.fullscreen-fallback)[data-fullscreen-text="none"] .big {
+  display: none;
+}

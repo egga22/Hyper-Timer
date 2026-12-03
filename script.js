@@ -5800,7 +5800,7 @@
     return ["default", "above", "below", "overlay"].includes(value) ? value : "";
   }
   function validFullscreenText(value) {
-    return ["standard", "large", "extra"].includes(value) ? value : "";
+    return ["standard", "large", "extra", "none"].includes(value) ? value : "";
   }
   function previewFullscreenLayout() {
     $("#layoutPreview").dataset.placement = $("#fullscreenPlacement").value || userPreferences.fullscreenPlacement;
