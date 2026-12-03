@@ -120,9 +120,18 @@ test('saved credentials are encrypted and the scheduler stores a match without a
       return Response.json({ access_token: 'access', refresh_token: 'refresh', scope: 'https://www.googleapis.com/auth/gmail.readonly' });
     }
     if (String(url).endsWith('/profile')) return Response.json({ emailAddress: 'owner@example.test' });
-    if (String(url).includes('/messages?')) return Response.json({ messages: [{ id: 'candidate' }] });
+    if (String(url).includes('/messages?')) {
+      const q = new URL(url).searchParams.get('q');
+      const messages = [{ id: 'candidate', threadId: 'conversation' }];
+      if (q.includes('-in:sent')) messages.push({ id: 'outgoing' });
+      return Response.json({ messages });
+    }
     if (String(url).includes('format=metadata')) return Response.json({ internalDate: String(at) });
-    if (String(url).includes('format=full')) return Response.json({ labelIds: ['Label_1'], internalDate: String(at), snippet: 'New game' });
+    if (String(url).includes('/messages/outgoing?')) return Response.json({ labelIds: ['SENT'], internalDate: String(at) });
+    if (String(url).includes('format=full')) return Response.json({
+      labelIds: ['Label_1'], internalDate: String(at), snippet: 'New game',
+      payload: { mimeType: 'text/plain', body: { data: Buffer.from('Hello!\n\nNew game').toString('base64url') } }
+    });
     assert.equal(options.headers.Authorization, 'Bearer ' + apiKey);
     openaiCalls++;
     if (String(url).endsWith('/embeddings')) return Response.json({ data: [{ embedding: Array(1536).fill(.01) }] });
@@ -177,7 +186,9 @@ test('saved credentials are encrypted and the scheduler stores a match without a
   assert.equal((await review(verifier, 'https://unrelated.example')).status, 403);
   assert.equal((await review('w'.repeat(43), site)).status, 401);
   assert.deepEqual(await (await review(verifier, site)).json(), {
-    emails: [{ id: 'gmail:candidate', messageId: '', from: '', subject: '', body: 'New game', at, rating: null }],
+    emails: [{ id: 'gmail:candidate', messageId: '', from: '', subject: '', body: 'Hello!\n\nNew game',
+      bodyFormat: 'text', threadId: 'conversation', received: true, at, rating: null }],
+    mailbox: 'owner@example.test',
     next: null
   });
   assert.deepEqual(await (await post('decision-key', { timerId: 'one', apiKey: null }, 'owner')).json(), { configured: false });
