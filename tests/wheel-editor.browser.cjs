@@ -77,6 +77,7 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/reveal') {
           const { id, at, readOnly, apiKey } = route.request().postDataJSON();
+          if (id === 'cadence-regression') return route.fulfill({ status: 404, json: {}, headers });
           const key = JSON.stringify([id, at]);
           if (readOnly) return route.fulfill({ json: { reveal: reveals.get(key) ?? null }, headers });
           if (route.request().frame().page() !== page) await slowRevealPending;
@@ -92,6 +93,7 @@ const assert = require('node:assert/strict');
         }
         if (url.pathname === '/api/wheel/matches') {
           const body = route.request().postDataJSON();
+          if (body.label === 'Cadence_regression') return route.fulfill({ json: { earliest: null }, headers });
           if (body.label === 'Paused_countdown') {
             await new Promise(resolve => setTimeout(resolve, 600));
             return route.fulfill({ json: { earliest: null }, headers });
@@ -530,9 +532,9 @@ const assert = require('node:assert/strict');
       localStorage.setItem(key, JSON.stringify({
         ...run, startedAt: timer.wheel.startedAt, label: timer.wheel.label, queue: [run.queue[0]], paused: true,
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
-        terminal: undefined
+        terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=26');
+      const wheel = await import('/wheel/client.mjs?v=27');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -565,6 +567,70 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_minutes').inputValue(), '42');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
+    const cadence = await page.evaluate(async timer => {
+      const wheel = await import('/wheel/client.mjs?v=27');
+      const editor = wheel.setupEditor();
+      const user = 'cadence-regression';
+      const anchor = Date.now() - 11_000;
+      timer.id = user;
+      Object.assign(timer.wheel, {
+        startedAt: anchor, lastAt: anchor, lastEnd: anchor, anchor,
+        nextAt: anchor + 4_000, cutoff: anchor + 90_000, schedule: '', interval: 4_000,
+        animation: { duration: 100, mode: 'per-wheel', minDegrees: 360, maxDegrees: 1080 },
+        total: 100, count: 1, label: 'Cadence_regression', rss: undefined,
+        model: { version: 1, start: new Date(anchor).toISOString(), intervals: [], tailRatePerHour: 60 },
+        minimums: { red: .05, green: .05, yellow: .05 }
+      });
+      const card = document.body.appendChild(document.createElement('article'));
+      wheel.attachWheel(card);
+      const tick = () => wheel.updateWheels([card], timer, user, () => {});
+      const read = () => JSON.parse(localStorage.getItem(Object.keys(localStorage)
+        .find(key => key.startsWith('hyperTimer_wheel_cadence-regression_'))));
+      const until = async predicate => {
+        for (let i = 0; i < 150; i++) {
+          tick();
+          const state = read();
+          if (state && predicate(state)) return state;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error('Wheel cadence did not settle: ' + card.querySelector('[role=status]').textContent);
+      };
+      const setInterval = async seconds => {
+        editor.open(timer, user, null, false, true);
+        document.getElementById('wheelInterval').value = seconds;
+        document.getElementById('wheelLabel').replaceChildren(new Option('Cadence', timer.wheel.label));
+        timer.wheel = await editor.save(timer, timer.id);
+      };
+
+      await wheel.toggleWheelPlayback(timer, user);
+      const before = await until(run => run.queue.length >= 2);
+      await setInterval('2');
+      const after = await until(run => run.queue.length >= 5);
+      card.querySelector('select').value = '16';
+      await wheel.toggleWheelPlayback(timer, user);
+      await until(run => run.lastEntry && !run.queue.length);
+
+      // The next stack has fewer wheels, but its wedges still resize from
+      // the last replay instead of immediately showing the forecast size.
+      await setInterval('12');
+      tick();
+      const path = () => card.querySelector('.wheel-dial > path').getAttribute('d');
+      const firstPath = path();
+      await new Promise(resolve => setTimeout(resolve, 120));
+      const resized = path() !== firstPath;
+      card.remove();
+      return {
+        old: before.queue.slice(0, 2).map(entry => entry.at - anchor),
+        rebuilt: after.queue.slice(0, 5).map(entry => entry.at - anchor),
+        counts: after.queue.map(entry => entry.config.count),
+        finalCount: timer.wheel.count, resized
+      };
+    }, structuredClone(source));
+    assert.deepEqual(cadence.old, [4000, 8000]);
+    assert.deepEqual(cadence.rebuilt, [2000, 4000, 6000, 8000, 10000]);
+    assert.ok(cadence.counts.every(count => count === 2));
+    assert.equal(cadence.finalCount, 1);
+    assert.equal(cadence.resized, true);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
