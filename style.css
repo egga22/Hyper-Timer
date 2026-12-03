@@ -42,14 +42,14 @@ body.has-fullscreen-fallback{overflow:hidden;}
 :is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback) .canvaswrap{
   width:96vw !important; height:96vh; height:96dvh; flex-shrink:0; margin:0;
 }
-/* Keep the canvas' next-letter progress bar clear of the countdown. */
-:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback)[data-display-style="letters"]{
+/* Reserve room for the countdown so it clears Letters and Stack panels. */
+:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback):is([data-display-style="letters"],[data-animation-stack]){
   padding:52px 8px 8px; gap:4px;
 }
-:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback)[data-display-style="letters"] .canvaswrap{
+:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback):is([data-display-style="letters"],[data-animation-stack]) .canvaswrap{
   height:auto; min-height:0; flex:1 1 0;
 }
-:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback)[data-display-style="letters"] .big{
+:is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback):is([data-display-style="letters"],[data-animation-stack]) .big{
   position:static; max-width:100%; flex:0 0 auto; overflow-wrap:anywhere;
 }
 :is(.card:fullscreen, .card:-webkit-full-screen, .card.fullscreen-fallback)[data-display-style="ring"] .canvaswrap,
@@ -241,7 +241,7 @@ button.pill{background:transparent; cursor:pointer}
 :is(.card:fullscreen,.card.fullscreen-fallback):is([data-placement="above"],[data-placement="below"]):is([data-display-style="ring"],[data-display-style="pie"]) .canvaswrap{width:min(90vw,calc(100dvh - 210px))!important}
 @media(max-height:420px){:is(.card:fullscreen,.card.fullscreen-fallback):is([data-placement="above"],[data-placement="below"]) :is(.canvaswrap,.progressbar,.split-color-preview){max-height:42dvh}}
 
-:is(.card:fullscreen,.card.fullscreen-fallback):is([data-placement="above"],[data-placement="below"])[data-display-style="letters"] .canvaswrap{flex:1 1 0;max-height:none}
+:is(.card:fullscreen,.card.fullscreen-fallback):is([data-placement="above"],[data-placement="below"]):is([data-display-style="letters"],[data-animation-stack]) .canvaswrap{flex:1 1 0;max-height:none}
 :is(.card:fullscreen,.card.fullscreen-fallback)[data-placement="above"] .big{order:-1}
 :is(.card:fullscreen,.card.fullscreen-fallback)[data-placement="overlay"]:not([data-display-style="none"]) .big{position:absolute;bottom:50%;transform:translateY(50%)}
 
