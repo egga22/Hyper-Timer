@@ -39,6 +39,23 @@ function labelId(value) {
   return typeof value === 'string' && /^Label_[A-Za-z0-9_-]{1,100}$/.test(value);
 }
 
+function reviewBody(part, mimeType, depth = 0) {
+  if (!part || part.filename || depth > 12 || /^attachment\b/i.test(
+    part.headers?.find(header => header.name.toLowerCase() === 'content-disposition')?.value || '')) return '';
+  if (part.mimeType === mimeType && typeof part.body?.data === 'string') {
+    const bytes = Buffer.from(part.body.data.slice(0, 48_000), 'base64url');
+    const type = part.headers?.find(header => header.name.toLowerCase() === 'content-type')?.value;
+    const charset = /charset\s*=\s*"?([^";\s]+)/i.exec(type || '')?.[1] || 'utf-8';
+    try { return new TextDecoder(charset).decode(bytes); }
+    catch { return bytes.toString('utf8'); }
+  }
+  for (const child of part.parts || []) {
+    const text = reviewBody(child, mimeType, depth + 1);
+    if (text.trim()) return text;
+  }
+  return '';
+}
+
 export function addWheelGmail(app, { pool, auth, origins, env = process.env, fetcher = fetch }) {
   const decisions = createGmailDecisions(fetcher);
   const id = env.WHEEL_GOOGLE_CLIENT_ID;
@@ -295,7 +312,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       return fail(c, 401, 'Connect to Hyper-Timer again.');
     }
     const { rows: [connection] } = await pool.query(
-      'SELECT read_messages, refresh_ciphertext FROM wheel_gmail_connections WHERE user_id = $1', [session.userId]);
+      'SELECT read_messages, refresh_ciphertext, gmail_address FROM wheel_gmail_connections WHERE user_id = $1', [session.userId]);
     if (!connection?.read_messages || stateHash(connection.refresh_ciphertext) !== session.gmailConnection) {
       return fail(c, 401, 'The Gmail connection changed. Connect again.');
     }
@@ -308,7 +325,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       start.setUTCMonth(start.getUTCMonth() - 3);
       start.setUTCDate(Math.min(day, new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate()));
       const parameters = new URLSearchParams({
-        q: `after:${Math.floor(+start / 1000) - 1} before:${Math.ceil(now / 1000) + 1}`,
+        q: `after:${Math.floor(+start / 1000) - 1} before:${Math.ceil(now / 1000) + 1} -in:sent -in:drafts -in:chats`,
         maxResults: '50'
       });
       if (body.page) parameters.set('pageToken', body.page);
@@ -316,17 +333,25 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       const messages = result.messages || [];
       const emails = [];
       for (let i = 0; i < messages.length; i += 10) {
-        const batch = await Promise.all(messages.slice(i, i + 10).map(async ({ id }) => {
+        const batch = await Promise.all(messages.slice(i, i + 10).map(async ({ id, threadId }) => {
           const data = await gmail('/messages/' + encodeURIComponent(id) +
-            '?format=full&fields=internalDate,snippet,payload(headers)', access);
+            '?format=full&fields=internalDate,snippet,labelIds,payload', access);
+          if (!Array.isArray(data.labelIds) || data.labelIds.some(label => ['SENT', 'DRAFT', 'CHAT'].includes(label))) return null;
           const header = name => data.payload?.headers?.find(item => item.name.toLowerCase() === name)?.value || '';
           const at = Number(data.internalDate);
-          return { id: 'gmail:' + id, messageId: header('message-id'), at, from: header('from').slice(0, 400),
-            subject: header('subject').slice(0, 500), body: String(data.snippet || '').slice(0, 2000), rating: null };
+          const plain = reviewBody(data.payload, 'text/plain').trim();
+          const html = plain ? '' : reviewBody(data.payload, 'text/html').trim();
+          return {
+            id: 'gmail:' + id, messageId: header('message-id'), at, from: header('from').slice(0, 400),
+            subject: header('subject').slice(0, 500), received: true,
+            body: plain || html || String(data.snippet || ''), bodyFormat: html ? 'html' : plain ? 'text' : 'snippet',
+            threadId: typeof threadId === 'string' && /^[\w-]{1,128}$/.test(threadId) ? threadId : id,
+            rating: null
+          };
         }));
-        emails.push(...batch.filter(email => email.at >= +start && email.at <= now));
+        emails.push(...batch.filter(email => email && email.at >= +start && email.at <= now));
       }
-      return c.json({ emails, next: result.nextPageToken ?? null });
+      return c.json({ emails, mailbox: connection.gmail_address, next: result.nextPageToken ?? null });
     } catch {
       return fail(c, 502, 'Gmail could not load this page. Try again or reconnect Gmail in Hyper-Timer.');
     }
