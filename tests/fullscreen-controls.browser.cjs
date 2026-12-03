@@ -101,7 +101,7 @@ const expose = `window.fullscreenTest = {
     await page.locator('.fullscreen-fallback').waitFor();
     assert.equal(await page.locator('[data-act="pause"]').isVisible(), false);
     assert.ok(await page.locator('[data-act="fullscreen"]').isVisible());
-    assert.ok(await cast.isVisible());
+    assert.equal(await cast.count(), 0);
     await page.locator('[data-act="fullscreen"]').click();
     await page.evaluate(() => {
       const [timer] = fullscreenTest.read();
