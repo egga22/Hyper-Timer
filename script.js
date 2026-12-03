@@ -4768,6 +4768,7 @@
     card.className = "card";
     card.dataset.id = t.id;
     card.dataset.displayStyle = displayStyle;
+    card.toggleAttribute("data-animation-stack", displayStyle === "multibar" && Array.isArray(t.stack?.items));
     card.dataset.placement = validFullscreenPlacement(t.fullscreenPlacement) || userPreferences.fullscreenPlacement || "default";
     card.dataset.fullscreenText = validFullscreenText(t.fullscreenText) || userPreferences.fullscreenText || "standard";
     if (splitStyle) card.dataset.proPart = splitStyle;
