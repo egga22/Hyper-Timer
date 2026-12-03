@@ -61,3 +61,106 @@ test('AI Gmail access explicitly requests read-only consent', async () => {
   const { url } = await response.json();
   assert.equal(new URL(url).searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.readonly');
 });
+
+test('saved credentials are encrypted and the scheduler stores a match without a browser session', async () => {
+  const app = new Hono();
+  const apiKey = 'synthetic-key-for-timer-one';
+  const schedulerToken = 'x'.repeat(48);
+  const at = Date.now() - 1000;
+  const wheel = {
+    startedAt: at - 10_000, cutoff: at + 60_000,
+    gmailDecision: { label: 'Label_1', model: 'gpt-4.1-mini', prompt: 'A game announcement' }
+  };
+  let connection;
+  let saved;
+  let openaiCalls = 0;
+  const pool = { async query(sql, values) {
+    if (sql.startsWith('SELECT role')) return { rows: [{ role_original: 'Owner' }] };
+    if (sql.startsWith('DELETE FROM wheel_gmail_oauth')) {
+      return { rows: [{ user_id: 'owner', verifier: 'verifier', read_messages: true }] };
+    }
+    if (sql.startsWith('INSERT INTO wheel_gmail_connections')) {
+      const [user_id, refresh_ciphertext, gmail_address, read_messages] = values;
+      connection = { user_id, refresh_ciphertext, gmail_address, read_messages };
+      return { rows: [] };
+    }
+    if (sql.startsWith('INSERT INTO wheel_gmail_decision_keys')) {
+      const [user_id, timer_id, ciphertext] = values;
+      assert.notEqual(ciphertext, apiKey);
+      assert.equal(Buffer.from(ciphertext, 'base64').length, Buffer.byteLength(apiKey) + 28);
+      saved = { user_id, timer_id, ciphertext };
+      return { rowCount: 1 };
+    }
+    if (sql.startsWith('SELECT ciphertext')) {
+      return { rows: saved?.user_id === values[0] && saved.timer_id === values[1] ? [saved] : [] };
+    }
+    if (sql.startsWith('WITH due')) return { rows: [{ ...connection, ...saved, wheel }] };
+    if (sql.startsWith('SELECT message_id, email, embedding')) {
+      return { rows: [{
+        message_id: 'historical', email: { from: '', subject: 'Old game announcement', body: '' },
+        embedding: Array(1536).fill(.01), interesting: true, revision: 'first'
+      }] };
+    }
+    if (sql.startsWith('UPDATE wheel_gmail_decision_keys')) {
+      assert.deepEqual(values.slice(0, 3), ['owner', 'one', saved.ciphertext]);
+      saved.match_trigger = values[3];
+      saved.match_at = values[4];
+      return { rows: [saved] };
+    }
+    if (sql.startsWith('SELECT refresh_ciphertext')) return { rows: [connection] };
+    if (sql.startsWith('DELETE FROM wheel_gmail_decision_keys')) {
+      if (saved?.user_id === values[0] && saved.timer_id === values[1]) saved = undefined;
+      return { rows: [] };
+    }
+    assert.fail(sql);
+  } };
+  const fetcher = async (url, options) => {
+    if (String(url).includes('oauth2.googleapis.com/token')) {
+      return Response.json({ access_token: 'access', refresh_token: 'refresh', scope: 'https://www.googleapis.com/auth/gmail.readonly' });
+    }
+    if (String(url).endsWith('/profile')) return Response.json({ emailAddress: 'owner@example.test' });
+    if (String(url).includes('/messages?')) return Response.json({ messages: [{ id: 'candidate' }] });
+    if (String(url).includes('format=metadata')) return Response.json({ internalDate: String(at) });
+    if (String(url).includes('format=full')) return Response.json({ labelIds: ['Label_1'], snippet: 'New game' });
+    assert.equal(options.headers.Authorization, 'Bearer ' + apiKey);
+    openaiCalls++;
+    if (String(url).endsWith('/embeddings')) return Response.json({ data: [{ embedding: Array(1536).fill(.01) }] });
+    return Response.json({ status: 'completed', output: [{ content: [{ type: 'output_text', text: '{"interesting":true}' }] }] });
+  };
+  addWheelGmail(app, { pool, fetcher, origins: [webOrigin], env: {
+    WHEEL_GOOGLE_CLIENT_ID: 'client', WHEEL_GOOGLE_CLIENT_SECRET: 'secret',
+    WHEEL_GOOGLE_REDIRECT_URI: googleOrigin + '/api/wheel/callback',
+    WHEEL_GMAIL_KEY: Buffer.alloc(32, 9).toString('base64'), WHEEL_BACKGROUND_TOKEN: schedulerToken
+  }, auth: { api: { getSession: async ({ headers }) => {
+    const id = headers.get('authorization');
+    return id ? { user: { id } } : null;
+  } } } });
+  const post = (path, body, user) => app.request('/api/wheel/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(user ? { authorization: user } : {}) },
+    body: JSON.stringify(body)
+  });
+  const hash = (await import('node:crypto')).createHash('sha256').update(state).digest('hex');
+  assert.equal((await app.request('/api/wheel/callback?code=code&state=' + state, {
+    headers: { cookie: '__Host-wheel-oauth=' + hash }
+  })).status, 200);
+  assert.deepEqual(await (await post('decision-key', { timerId: 'one', apiKey }, 'owner')).json(), { configured: true });
+  assert.deepEqual(await (await post('decision-key', { timerId: 'one' }, 'another-user')).json(), { configured: false });
+  assert.deepEqual(await (await post('decision-key', { timerId: 'two' }, 'owner')).json(), { configured: false });
+  assert.equal((await post('background/wrong', {})).status, 404);
+  assert.equal((await post('background/' + schedulerToken, {})).status, 403);
+  const background = await app.request('/api/wheel/background/' + schedulerToken, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-neon-trigger-invocation-id': 'scheduled' },
+    body: JSON.stringify({
+      version: 1, invocation_id: 'scheduled', trigger: { id: 't', name: 'test', type: 'schedule' },
+      data: { scheduled_at: new Date().toISOString() }
+    })
+  });
+  assert.deepEqual(await background.json(), { checked: 1, failed: 0 });
+  assert.equal(saved.match_at, at);
+  const matches = await post('matches', {
+    timerId: 'one', label: 'Label_1', decision: wheel.gmailDecision, since: wheel.startedAt, cutoff: wheel.cutoff
+  }, 'owner');
+  assert.deepEqual(await matches.json(), { earliest: at });
+  assert.equal(openaiCalls, 2);
+  assert.deepEqual(await (await post('decision-key', { timerId: 'one', apiKey: null }, 'owner')).json(), { configured: false });
+});

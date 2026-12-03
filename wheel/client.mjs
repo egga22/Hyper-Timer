@@ -12,8 +12,6 @@ const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
   : n > .99999999 && n < 1 ? '>99.999999%' : `${+(n * 100).toPrecision(5)}%`;
 const dateInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 const rssKeys = new Map();
-const gmailKeys = new Map();
-const gmailKeyId = (user, id) => JSON.stringify([user, profileKey(), String(id)]);
 const validApiKey = value => /^[\w-]{16,512}$/.test(value || '');
 const lines = value => [...new Set(value.split('\n').map(line => line.trim()).filter(Boolean))];
 
@@ -389,8 +387,22 @@ export function setupEditor() {
   let gmailReadAccess = false;
   let gmailHistoryVersion = 0;
   let gmailPage;
-  const gmailEditorKey = () => field('GmailKey').value.trim() ||
-    (editing && gmailKeys.get(gmailKeyId(owner, editing.id)));
+  let gmailHasKey = false;
+  let gmailKeyVersion = 0;
+  async function loadGmailKey() {
+    const version = ++gmailKeyVersion;
+    gmailHasKey = false;
+    updateGmailDecision();
+    if (!editing?.id || !field('GmailDecision').checked) return;
+    try {
+      const { configured } = await wheelRequest('decision-key', { timerId: String(editing.id) });
+      if (version !== gmailKeyVersion) return;
+      gmailHasKey = configured;
+      updateGmailDecision();
+    } catch (error) {
+      if (version === gmailKeyVersion) field('GmailKeyStatus').textContent = error.message;
+    }
+  }
   const decisionStatus = field('GmailDecisionStatus');
   function updateGmailDecision() {
     const enabled = field('GmailDecision').checked;
@@ -398,9 +410,9 @@ export function setupEditor() {
     field('TestLabel').hidden = enabled;
     field('GmailReadAccess').hidden = gmailReadAccess;
     field('GmailHistory').disabled = !gmailReadAccess || !editing?.wheel;
-    field('GmailForgetKey').disabled = !editing || !gmailKeys.has(gmailKeyId(owner, editing.id));
-    field('GmailKeyStatus').textContent = editing && gmailKeys.has(gmailKeyId(owner, editing.id)) ?
-      'A key is available for this timer in this tab.' : 'Enter a key here and save. Keys are cleared when the tab reloads.';
+    field('GmailForgetKey').disabled = !editing || !gmailHasKey;
+    field('GmailKeyStatus').textContent = gmailHasKey ?
+      'A key is saved for this timer. Enter a new key to replace it.' : 'Enter a key and save to enable background decisions.';
   }
   function clearGmailHistory() {
     ++gmailHistoryVersion;
@@ -410,14 +422,25 @@ export function setupEditor() {
     decisionStatus.textContent = editing?.wheel ? '' : 'Save the timer before rating historical emails.';
   }
   field('GmailDecision').onchange = () => {
-    updateGmailDecision();
+    void loadGmailKey();
     clearGmailHistory();
   };
   field('Label').onchange = clearGmailHistory;
-  field('GmailForgetKey').onclick = () => {
-    if (editing) gmailKeys.delete(gmailKeyId(owner, editing.id));
-    field('GmailKey').value = '';
-    updateGmailDecision();
+  field('GmailForgetKey').onclick = async () => {
+    if (!editing?.id) return;
+    const version = ++gmailKeyVersion;
+    field('GmailForgetKey').disabled = true;
+    try {
+      await wheelRequest('decision-key', { timerId: String(editing.id), apiKey: null });
+      if (version !== gmailKeyVersion) return;
+      gmailHasKey = false;
+      field('GmailKey').value = '';
+      updateGmailDecision();
+    } catch (error) {
+      if (version !== gmailKeyVersion) return;
+      updateGmailDecision();
+      field('GmailKeyStatus').textContent = error.message;
+    }
   };
   field('GmailReadAccess').onclick = async () => {
     try { await connectGmail(true); await loadLabels(); }
@@ -457,7 +480,7 @@ export function setupEditor() {
             for (const control of buttons) control.disabled = true;
             try {
               const { interesting } = await wheelRequest(action, {
-                ...request, ...data(), messageId: match.id, apiKey: gmailEditorKey()
+                ...request, ...data(), messageId: match.id
               });
               if (!isCurrent()) return;
               if (action === 'decision-rate') {
@@ -662,7 +685,7 @@ export function setupEditor() {
       field('GmailCriteria').value = settings?.gmailDecision?.prompt || '';
       field('GmailKey').value = '';
       gmailReadAccess = false;
-      updateGmailDecision();
+      void loadGmailKey();
       clearGmailHistory();
       ++labelLoad;
       const gmail = field('TriggerType').querySelector('[value=gmail]');
@@ -707,7 +730,10 @@ export function setupEditor() {
         }
       } else await wheelRequest('validate', { label: config.gmailDecision?.label || config.label });
       if (apiKey) useKey(apiKey);
-      if (gmailKey) gmailKeys.set(gmailKeyId(owner, id), gmailKey);
+      if (gmailKey) {
+        await wheelRequest('decision-key', { timerId: String(id), apiKey: gmailKey });
+        field('GmailKey').value = '';
+      }
       const originalMinimums = timer?.wheel?.minimums;
       if (!originalMinimums) {
         localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
@@ -884,8 +910,7 @@ async function coordinatedReveal(run, at) {
   }
   try {
     return await Promise.race([
-      wheelRequest('reveal', { ...request, apiKey: run.config.rss?.ai ? rssKeys.get(run.user) :
-        run.config.gmailDecision ? gmailKeys.get(gmailKeyId(run.user, run.timerId)) : undefined }, signal)
+      wheelRequest('reveal', { ...request, apiKey: run.config.rss?.ai ? rssKeys.get(run.user) : undefined }, signal)
         .then(({ reveal }) => reveal),
       follow()
     ]);
@@ -918,8 +943,7 @@ async function collectDue(run, now) {
     } else if (revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
       const request = { label: config.label, ...range };
       if (config.gmailDecision) Object.assign(request, {
-        label: config.gmailDecision.label, decision: config.gmailDecision, timerId: String(run.timerId),
-        apiKey: gmailKeys.get(gmailKeyId(run.user, run.timerId))
+        label: config.gmailDecision.label, decision: config.gmailDecision, timerId: String(run.timerId)
       });
       ({ earliest } = await wheelRequest('matches', request));
     }

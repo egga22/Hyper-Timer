@@ -39,7 +39,7 @@ export function addWheelReveal(app, { pool, auth }) {
     const request = new Request(new URL('/api/wheel/' + action, c.req.url), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: c.req.header('Authorization') || '' },
-      body: JSON.stringify(rss ? { ...rss, since, cutoff, apiKey: body.apiKey } : gmailDecision ? { label: gmailDecision.label, since, cutoff, decision: gmailDecision, timerId: id, apiKey: body.apiKey }
+      body: JSON.stringify(rss ? { ...rss, since, cutoff, apiKey: body.apiKey } : gmailDecision ? { label: gmailDecision.label, since, cutoff, decision: gmailDecision, timerId: id }
         : { label, since, cutoff })
     });
     const response = await app.fetch(request);
