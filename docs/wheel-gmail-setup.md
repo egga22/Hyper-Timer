@@ -18,3 +18,13 @@ References
 - [Gmail push notification setup](https://developers.google.com/workspace/gmail/api/guides/push)
 - [Gmail OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 - [Authenticated Pub/Sub push](https://cloud.google.com/pubsub/docs/authenticate-push-subscriptions)
+
+## Gmail AI decisions
+
+Apply the additive schema before deploying the backend. Add Gmail read-only access (`gmail.readonly`) to the existing Google OAuth consent configuration. Existing label-only timers can continue to use their current Gmail consent.
+
+In a Wheel timer’s End trigger section, select a Gmail label, open **Gmail AI decisions**, and enable message access. Set the model and criteria, enter your timer’s OpenAI API key, and save. Reopen the timer and use **Load emails to rate**. **Older emails** can browse earlier messages with the selected label. Rate both qualifying and uninteresting examples. **Test decision** predicts the selected email without counting its own rating as an example. Testing does not resolve the timer.
+
+The key is held in the current tab for that timer. Re-enter it after reloading. Ratings are stored separately for each timer, Gmail account, and label. Disconnecting Gmail removes the stored ratings. Relabeling an example as Interesting or Not Interesting reuses its embedding when the redacted text is identical.
+
+At each check, the backend uses the first 50 rated examples as a stable set and adds up to 50 similar examples by cosine similarity. It sends the examples and new candidate to OpenAI’s Responses API for a structured decision. It uses plain text when available, falls back to Gmail’s snippet, and does not download attachments. It strips common sensitive patterns before embedding or classification. A missing key, unavailable model, or failed request pauses confirmation until a later successful check.

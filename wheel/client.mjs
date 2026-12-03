@@ -12,6 +12,9 @@ const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
   : n > .99999999 && n < 1 ? '>99.999999%' : `${+(n * 100).toPrecision(5)}%`;
 const dateInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 const rssKeys = new Map();
+const gmailKeys = new Map();
+const gmailKeyId = (user, id) => JSON.stringify([user, profileKey(), String(id)]);
+const validApiKey = value => /^[\w-]{16,512}$/.test(value || '');
 const lines = value => [...new Set(value.split('\n').map(line => line.trim()).filter(Boolean))];
 
 function feedRuleSettings(rss) {
@@ -29,14 +32,14 @@ async function wheelRequest(action, body, signal) {
   return window.HyperTimerCloud.wheel(action, body, signal);
 }
 
-async function connectGmail() {
+async function connectGmail(readMessages = false) {
   const state = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const name = 'wheel-gmail-' + state;
   const popup = window.open('about:blank', name);
   if (!popup) throw new Error('Allow popups for Hyper Timer and try again.');
   try {
-    const connection = await wheelRequest('connect?state=' + state, {});
+    const connection = await wheelRequest('connect?state=' + state + (readMessages ? '&read=true' : ''), {});
     const form = document.createElement('form');
     form.method = 'POST';
     form.action = connection.bind;
@@ -283,9 +286,12 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const rssSelected = field('TriggerType').value === 'rss';
   const label = rssSelected ? '' : field('Label').value;
   const feed = rssSelected ? readFeedSettings() : null;
+  const gmailDecision = !rssSelected && field('GmailDecision').checked && !preview ?
+    { ...readGmailDecision(), label } : undefined;
   if (!preview && !feed && !label) throw new Error('Connect Gmail and choose a label.');
   const sameTrigger = feed ? JSON.stringify(feedRuleSettings(settings?.rss)) === JSON.stringify(feedRuleSettings(feed))
-    : settings && !settings.rss && settings.label === label;
+    : settings && !settings.rss && (settings.gmailDecision?.label || settings.label) === label &&
+      JSON.stringify(settings.gmailDecision) === JSON.stringify(gmailDecision);
   const rss = sameTrigger && feed ? settings.rss : feed;
   const state = run?.stored;
   const rebuildQueue = sameTrigger && !unchanged && state?.queue.some(entry => entry !== run.playing);
@@ -311,12 +317,19 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const example = planOutcome(initial, minimums, count, false);
   planMotion(example, animation);
   return {
-    anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label, rss,
+    anchor, offset, cutoff, interval, schedule, original, minimums, colors, model, animation, label: gmailDecision ? undefined : label, rss, gmailDecision,
     count, total, nextAt: first, startedAt: sameTrigger ? settings.startedAt : now,
     lastAt: Math.max(previousStart, forecast.start), lastEnd: Math.max(previousEnd, forecast.start),
     countdown: field('Countdown').value,
     oddsTransition: field('OddsTransition').value || undefined
   };
+}
+
+function readGmailDecision() {
+  const model = field('GmailModel').value.trim() || 'gpt-4.1-mini';
+  const prompt = field('GmailCriteria').value.trim();
+  if (!/^[\w.-]{1,100}$/.test(model) || !prompt) throw new Error('Enter an OpenAI model ID and email decision criteria.');
+  return { model, prompt };
 }
 
 function readFeedSettings() {
@@ -373,19 +386,122 @@ export function setupEditor() {
   let isTemplateEditor;
   let showTemplateLabels;
   let labelLoad = 0;
-  async function loadLabels(selected = field('Label').value || editing?.wheel?.label) {
+  let gmailReadAccess = false;
+  let gmailHistoryVersion = 0;
+  let gmailPage;
+  const gmailEditorKey = () => field('GmailKey').value.trim() ||
+    (editing && gmailKeys.get(gmailKeyId(owner, editing.id)));
+  const decisionStatus = field('GmailDecisionStatus');
+  function updateGmailDecision() {
+    const enabled = field('GmailDecision').checked;
+    field('GmailDecisionSettings').hidden = !enabled;
+    field('TestLabel').hidden = enabled;
+    field('GmailReadAccess').hidden = gmailReadAccess;
+    field('GmailHistory').disabled = !gmailReadAccess || !editing?.wheel;
+    field('GmailForgetKey').disabled = !editing || !gmailKeys.has(gmailKeyId(owner, editing.id));
+    field('GmailKeyStatus').textContent = editing && gmailKeys.has(gmailKeyId(owner, editing.id)) ?
+      'A key is available for this timer in this tab.' : 'Enter a key here and save. Keys are cleared when the tab reloads.';
+  }
+  function clearGmailHistory() {
+    ++gmailHistoryVersion;
+    gmailPage = undefined;
+    field('GmailOlder').hidden = true;
+    field('GmailHistoryList').replaceChildren();
+    decisionStatus.textContent = editing?.wheel ? '' : 'Save the timer before rating historical emails.';
+  }
+  field('GmailDecision').onchange = () => {
+    updateGmailDecision();
+    clearGmailHistory();
+  };
+  field('Label').onchange = clearGmailHistory;
+  field('GmailForgetKey').onclick = () => {
+    if (editing) gmailKeys.delete(gmailKeyId(owner, editing.id));
+    field('GmailKey').value = '';
+    updateGmailDecision();
+  };
+  field('GmailReadAccess').onclick = async () => {
+    try { await connectGmail(true); await loadLabels(); }
+    catch (error) { decisionStatus.textContent = error.message; }
+  };
+
+  async function loadGmailHistory(page) {
+    clearGmailHistory();
+    const version = gmailHistoryVersion;
+    const list = field('GmailHistoryList');
+    const isCurrent = () => version === gmailHistoryVersion;
+    const request = { label: field('Label').value, timerId: String(editing.id) };
+    decisionStatus.textContent = 'Loading emails…';
+    try {
+      const { matches, nextPage } = await wheelRequest('decision-history', { ...request, page });
+      if (!isCurrent()) return;
+      gmailPage = nextPage;
+      field('GmailOlder').hidden = !nextPage;
+      list.replaceChildren(...matches.map(match => {
+        const item = document.createElement('li');
+        const status = document.createElement('span');
+        status.setAttribute('aria-live', 'polite');
+        const rating = value => value === undefined ? 'Unrated' : value ? 'Interesting' : 'Not Interesting';
+        status.textContent = rating(match.interesting);
+        item.append(`${match.from} · ${match.subject} · ${new Date(match.at).toLocaleString()} · `, status, ' ');
+        const actions = [
+          ['Interesting', 'decision-rate', () => ({ interesting: true })],
+          ['Not Interesting', 'decision-rate', () => ({ interesting: false })],
+          ['Test decision', 'decision-test', () => ({ decision: readGmailDecision() })]
+        ];
+        const buttons = actions.map(([label, action, data]) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn';
+          button.textContent = label;
+          button.onclick = async () => {
+            for (const control of buttons) control.disabled = true;
+            try {
+              const { interesting } = await wheelRequest(action, {
+                ...request, ...data(), messageId: match.id, apiKey: gmailEditorKey()
+              });
+              if (!isCurrent()) return;
+              if (action === 'decision-rate') {
+                match.interesting = interesting;
+                status.textContent = rating(interesting);
+              } else status.textContent = `${rating(match.interesting)} · AI: ${rating(interesting)}`;
+              decisionStatus.textContent = '';
+            } catch (error) {
+              if (isCurrent()) decisionStatus.textContent = error.message;
+            } finally {
+              for (const control of buttons) control.disabled = false;
+            }
+          };
+          return button;
+        });
+        item.append(...buttons);
+        return item;
+      }));
+      decisionStatus.textContent = matches.length ? '' : 'No emails with this label.';
+    } catch (error) {
+      if (isCurrent()) decisionStatus.textContent = error.message;
+    }
+  }
+  field('GmailHistory').onclick = () => loadGmailHistory();
+  field('GmailOlder').onclick = () => loadGmailHistory(gmailPage);
+  async function loadLabels(selected = field('Label').value || (editing?.wheel?.gmailDecision?.label || editing?.wheel?.label)) {
     const call = ++labelLoad;
     try {
       const data = await wheelRequest('labels');
       if (call !== labelLoad) return;
       field('Label').replaceChildren(new Option('Choose a label', ''), ...data.labels.map(label => new Option(label.name, label.id)));
       field('Label').value = selected || '';
+      gmailReadAccess = data.readMessages === true;
+      updateGmailDecision();
+      clearGmailHistory();
       field('GmailStatus').textContent = 'Gmail connected.';
       field('Connect').hidden = true;
       field('Disconnect').hidden = false;
     } catch (error) {
       if (call !== labelLoad) return;
       field('Label').replaceChildren(new Option('Connect Gmail', ''));
+      gmailReadAccess = false;
+      updateGmailDecision();
+      clearGmailHistory();
       field('GmailStatus').textContent = error.message;
       field('Connect').hidden = false;
       field('Disconnect').hidden = true;
@@ -400,7 +516,7 @@ export function setupEditor() {
     const rss = field('TriggerType').value === 'rss';
     field('GmailSettings').hidden = rss;
     field('RssSettings').hidden = !rss;
-    if (!rss && (!isTemplateEditor || showTemplateLabels) && !field('Label').options.length) void loadLabels(editing?.wheel?.label);
+    if (!rss && (!isTemplateEditor || showTemplateLabels) && !field('Label').options.length) void loadLabels((editing?.wheel?.gmailDecision?.label || editing?.wheel?.label));
   }
   field('TriggerType').onchange = updateTrigger;
   const updateAi = () => { field('RssAiSettings').hidden = !field('RssAi').checked; };
@@ -539,6 +655,15 @@ export function setupEditor() {
       field('Matches').replaceChildren();
       field('Label').replaceChildren();
       field('TemplateLabelNote').hidden = !template;
+      field('GmailDecisionSection').hidden = !!editingTemplate;
+      field('GmailDecision').checked = !!settings?.gmailDecision;
+      field('GmailDecisionSection').open = !!settings?.gmailDecision;
+      field('GmailModel').value = settings?.gmailDecision?.model || 'gpt-4.1-mini';
+      field('GmailCriteria').value = settings?.gmailDecision?.prompt || '';
+      field('GmailKey').value = '';
+      gmailReadAccess = false;
+      updateGmailDecision();
+      clearGmailHistory();
       ++labelLoad;
       const gmail = field('TriggerType').querySelector('[value=gmail]');
       gmail.disabled = gmail.hidden = !gmailAllowed;
@@ -572,14 +697,17 @@ export function setupEditor() {
       const run = timer?.wheel ? getRun(timer, owner) : null;
       const config = readEditor(timer, false, { templateDefaults, run });
       const apiKey = config.rss?.ai ? editorKey() : undefined;
+      const gmailKey = config.gmailDecision ? field('GmailKey').value.trim() : '';
+      if (gmailKey && !validApiKey(gmailKey)) throw new Error('Enter a valid OpenAI API key for this timer.');
       if (config.rss?.ai && !/^[\w-]{16,512}$/.test(apiKey || '')) throw new Error('Enter an OpenAI API key to enable RSS verification in this tab.');
       if (config.rss) {
         if (!Array.isArray(config.rss.baseline)) {
           const { baseline } = await wheelRequest(rssAction('validate', config.rss), config.rss);
           config.rss.baseline = baseline;
         }
-      } else await wheelRequest('validate', { label: config.label });
+      } else await wheelRequest('validate', { label: config.gmailDecision?.label || config.label });
       if (apiKey) useKey(apiKey);
+      if (gmailKey) gmailKeys.set(gmailKeyId(owner, id), gmailKey);
       const originalMinimums = timer?.wheel?.minimums;
       if (!originalMinimums) {
         localStorage.setItem(minimumKey(owner, id), JSON.stringify(config.minimums));
@@ -756,7 +884,8 @@ async function coordinatedReveal(run, at) {
   }
   try {
     return await Promise.race([
-      wheelRequest('reveal', { ...request, apiKey: run.config.rss?.ai ? rssKeys.get(run.user) : undefined }, signal)
+      wheelRequest('reveal', { ...request, apiKey: run.config.rss?.ai ? rssKeys.get(run.user) :
+        run.config.gmailDecision ? gmailKeys.get(gmailKeyId(run.user, run.timerId)) : undefined }, signal)
         .then(({ reveal }) => reveal),
       follow()
     ]);
@@ -787,7 +916,12 @@ async function collectDue(run, now) {
       ({ earliest } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range,
         apiKey: config.rss.ai ? rssKeys.get(run.user) : undefined }));
     } else if (revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
-      ({ earliest } = await wheelRequest('matches', { label: config.label, ...range }));
+      const request = { label: config.label, ...range };
+      if (config.gmailDecision) Object.assign(request, {
+        label: config.gmailDecision.label, decision: config.gmailDecision, timerId: String(run.timerId),
+        apiKey: gmailKeys.get(gmailKeyId(run.user, run.timerId))
+      });
+      ({ earliest } = await wheelRequest('matches', request));
     }
     if (run.config !== config) return;
     run.error = '';
