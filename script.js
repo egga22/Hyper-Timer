@@ -1138,8 +1138,8 @@
   };
 
   function showAccountFormatFields() {
-    $("#accountFormatDigitsRow").hidden = accountFormatUnits.value !== "autopct";
-    $("#accountFormatTokensRow").hidden = accountFormatUnits.value !== "custom";
+    $("#accountFormatDigitsRow").classList.toggle("invisible", accountFormatUnits.value !== "autopct");
+    $("#accountFormatTokensRow").classList.toggle("invisible", accountFormatUnits.value !== "custom");
   }
 
   function renderAccountFormats(selected = "") {
