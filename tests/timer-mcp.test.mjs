@@ -7,7 +7,7 @@ import { createApp } from '../backend/api.mjs';
 const api = 'https://timers.example.test';
 const requestId = '9ea5d131-5e04-43ce-96d1-5441022f0549';
 
-function fixture() {
+function fixture(mcp = {}) {
   const keys = new Map();
   const boards = new Map([
     ['owner', { role_original: 'Owner', revision: 1, timers: [] }],
@@ -21,6 +21,7 @@ function fixture() {
   const pool = {
     async query(sql, [user, ...values] = []) {
       const board = boards.get(user);
+      if (sql.startsWith('SELECT role_original FROM timer_accounts')) return { rows: board ? [board] : [] };
       if (sql.includes('migration_state')) return { rows: [{ ready: true }] };
       if (sql.startsWith("SELECT payload->'timers'") || sql.startsWith('SELECT 1 FROM timer_accounts')) return { rows: board ? [board] : [] };
       if (sql.startsWith('SELECT user_id AS')) {
@@ -55,7 +56,7 @@ function fixture() {
     const id = headers.get('authorization')?.replace(/^Bearer /, '');
     return boards.has(id) ? { user: { id } } : null;
   } } };
-  const app = createApp({ pool, auth, origins: [api], mcp: { apiUrl: api } });
+  const app = createApp({ pool, auth, origins: [api], mcp: { apiUrl: api, ...mcp } });
   const keysApi = (user, body) => app.request(api + '/api/mcp/keys', {
     method: body ? 'POST' : 'GET',
     headers: { authorization: 'Bearer ' + user, 'content-type': 'application/json' },
@@ -169,4 +170,67 @@ test('OpenAI can verify the server domain without a cloud session or database', 
   const malformed = await createApp({ pool, origins: [], openaiAppsChallenge: 'invalid\ntoken' }).request(path);
   assert.equal(malformed.status, 404);
   assert.equal((await createApp({ pool, origins: [] }).request(path)).status, 404);
+});
+
+
+test('MCP creates and reads Smart and Chance timers with their native settings', async t => {
+  let marketReads = 0;
+  let feedReads = 0;
+  const marketUrl = 'https://api.manifold.markets/v0/market/market-id';
+  const { keysApi, connect, boards } = fixture({
+    async fetchMarket(url, options) {
+      assert.equal(url.href, marketUrl);
+      assert.equal(options.redirect, 'error');
+      marketReads++;
+      return Response.json({ answers: [
+        { midpoint: Date.parse('2099-01-04T12:00:00Z'), prob: .25 },
+        { midpoint: Date.parse('2099-01-08T12:00:00Z'), prob: .75 }
+      ] });
+    },
+    async prepareRss({ url }) {
+      feedReads++;
+      return { url, title: '', baseline: ['a'.repeat(64)] };
+    }
+  });
+  const { key } = await (await keysApi('standard', { action: 'create', label: 'Agent', scope: 'timers:write' })).json();
+  const client = await connect(key);
+  t.after(() => client.close());
+  const call = (name, args) => client.callTool({ name, arguments: args });
+
+  const smartArgs = { requestId, name: 'Market deadline', mode: 'smart', smart: { marketUrl } };
+  const smart = (await call('create_timer', smartArgs)).structuredContent;
+  assert.equal(smart.timer.mode, 'smart');
+  assert.equal(smart.timer.target, '2099-01-07T08:00:00.000Z');
+  assert.deepEqual(smart.timer.smart, { method: 'manifold', marketUrl });
+  assert.equal((await call('create_timer', smartArgs)).structuredContent.revision, smart.revision);
+  assert.equal(marketReads, 1);
+  assert.equal((await call('get_timer', { id: smart.timer.id })).structuredContent.timer.smart.marketUrl, marketUrl);
+
+  const chanceId = 'da2c90ea-b1ed-490e-8724-3f2b016adc2a';
+  const cutoff = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  const chanceArgs = { requestId: chanceId, name: 'Announcement', mode: 'chance', chance: {
+    cutoff, intervalSeconds: 3600, confirmation: { source: 'rss', url: 'https://example.com/feed' }
+  } };
+  const created = (await call('create_timer', chanceArgs)).structuredContent;
+  const saved = boards.get('standard').timers.find(timer => timer.id === created.timer.id);
+  assert.equal(saved.mode, 'datetime');
+  assert.equal(saved.style, 'wheel');
+  assert.equal(saved.targetMs, Date.parse(cutoff));
+  assert.equal(saved.wheel.nextAt, saved.start + 3_600_000);
+  assert.equal(saved.wheel.total, 1000);
+  assert.deepEqual(saved.wheel.rss.baseline, ['a'.repeat(64)]);
+  assert.equal((await call('get_timer', { id: saved.id })).structuredContent.timer.wheel.confirmationSource, 'rss');
+  assert.equal((await call('create_timer', chanceArgs)).structuredContent.revision, created.revision);
+  assert.equal(feedReads, 1);
+
+  const newId = 'a993366a-30bf-48bb-8081-9d7ac7c1a2fb';
+  assert.equal((await call('create_timer', { ...smartArgs, requestId: newId, durationSeconds: 10 })).isError, true);
+  assert.equal((await call('create_timer', {
+    ...smartArgs, requestId: newId, smart: { marketUrl: 'https://example.com/market' }
+  })).isError, true);
+  const denied = await call('create_timer', { ...chanceArgs, requestId: newId,
+    chance: { ...chanceArgs.chance, confirmation: { source: 'gmail', label: 'Label_42' } }
+  });
+  assert.match(denied.content[0].text, /Gmail Wheel access required/);
+  assert.equal(String(boards.get('standard').revision), created.revision);
 });

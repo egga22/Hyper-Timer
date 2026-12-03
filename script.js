@@ -2275,10 +2275,11 @@
         throw new Error(`HTTP error ${response.status}`);
       }
       const data = await response.json();
-      const answers = data[0].answers;
+      const answers = (Array.isArray(data) ? data[0] : data).answers;
       let weightedSum = 0;
       let probSum = 0;
       answers.forEach(ans => {
+        if (!Number.isFinite(ans.midpoint) || !Number.isFinite(ans.prob) || ans.prob <= 0) return;
         weightedSum += ans.midpoint * ans.prob;
         probSum += ans.prob;
       });
