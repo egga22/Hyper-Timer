@@ -1,5 +1,5 @@
 import { compileForecast, planOutcome } from './model.mjs';
-import { parseWeeklyRules, planFixedSchedule, spinTimes } from './schedule.mjs';
+import { parseWeeklyRules, planFixedSchedule, spinDuration, spinTimes } from './schedule.mjs';
 import { angleAt, planMotion, restingAngles, scheduledMotion, wheelRandom } from './animation.mjs?v=2';
 
 const $ = id => document.getElementById(id);
@@ -262,7 +262,7 @@ function shiftForecast(model, offset) {
   };
 }
 
-function readEditor(existing, preview, { now = Date.now(), templateDefaults = null } = {}) {
+function readEditor(existing, preview, { now = Date.now(), templateDefaults = null, run = null } = {}) {
   const settings = existing?.wheel;
   const cutoffValue = field('Cutoff').value;
   let cutoff = +new Date(cutoffValue);
@@ -276,7 +276,6 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const unchanged = previous?.interval === interval && previous?.schedule === schedule;
   const original = isRestore ? null : field('Temporary').checked ? settings?.original || previous : null;
   const offset = (isRestore ? settings?.original?.offset : unchanged ? previous.offset : null) ?? -new Date().getTimezoneOffset();
-  const anchor = (isRestore ? settings?.original?.anchor : unchanged ? previous.anchor : null) ?? now;
   const forecastValue = field('Forecast').value;
   const model = templateDefaults?.forecast === forecastValue
     ? shiftForecast(templateDefaults.model, now - templateDefaults.referenceTime) : JSON.parse(forecastValue);
@@ -288,16 +287,23 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const sameTrigger = feed ? JSON.stringify(feedRuleSettings(settings?.rss)) === JSON.stringify(feedRuleSettings(feed))
     : settings && !settings.rss && settings.label === label;
   const rss = sameTrigger && feed ? settings.rss : feed;
+  const state = run?.stored;
+  const rebuildQueue = sameTrigger && !unchanged && state?.queue.some(entry => entry !== run.playing);
+  const lastPlayed = sameTrigger && !unchanged && (run?.playing || state?.lastEntry);
+  const firstQueued = rebuildQueue ? state.queue[0] : null;
+  const previousStart = lastPlayed?.at ?? firstQueued?.previousAt ?? settings?.lastAt ?? now;
+  const previousEnd = lastPlayed ? entryEnd(lastPlayed) :
+    Math.max(previousStart, firstQueued?.previousEnd ?? settings?.lastEnd ?? now);
+  const anchor = (isRestore ? settings?.original?.anchor : unchanged ? previous.anchor : null) ??
+    (rebuildQueue ? previousStart : now);
   const animation = {
     duration: Math.round(+field('Duration').value * 1000), mode: field('DurationMode').value,
     minDegrees: +field('MinDegrees').value, maxDegrees: +field('MaxDegrees').value
   };
   const colors = readColors();
   const minimums = readMinimums();
-  const from = now;
+  const from = rebuildQueue ? Math.max(previousEnd, forecast.start) : now;
   const config = { anchor, offset, cutoff, interval, week: parseWeeklyRules(schedule) };
-  const previousStart = settings?.lastAt ?? now;
-  const previousEnd = Math.max(previousStart, settings?.lastEnd ?? now);
   const next = () => spinTimes(config, Math.max(from, previousEnd));
   const { count, total } = planFixedSchedule(forecast, next, Math.max(previousStart, forecast.start), minimums, animation.duration, animation.mode, Math.max(previousEnd, forecast.start));
   const first = next().next().value;
@@ -563,7 +569,8 @@ export function setupEditor() {
       return makeWheelTemplate({ ...readEditor(null, true, { now: templateReference, templateDefaults }), countdownSettings });
     },
     async save(timer, id) {
-      const config = readEditor(timer, false, { templateDefaults });
+      const run = timer?.wheel ? getRun(timer, owner) : null;
+      const config = readEditor(timer, false, { templateDefaults, run });
       const apiKey = config.rss?.ai ? editorKey() : undefined;
       if (config.rss?.ai && !/^[\w-]{16,512}$/.test(apiKey || '')) throw new Error('Enter an OpenAI API key to enable RSS verification in this tab.');
       if (config.rss) {
@@ -663,6 +670,7 @@ function getRun(timer, user) {
     }
   }
   const stored = run.stored;
+  const scheduleKey = JSON.stringify([config.interval, config.schedule, config.anchor, config.offset]);
   const playback = playbackAccount(user).playback;
   const paused = playback ? Object.hasOwn(playback, timer.id) && playback[timer.id] === true : stored?.paused === true;
   if (stored?.startedAt !== config.startedAt || stored?.label !== config.label ||
@@ -672,6 +680,20 @@ function getRun(timer, user) {
       rssUrl: config.rss?.url, rssTitle: config.rss?.title };
   } else {
     if (!playbackAccount(user).writes.has(String(timer.id))) applyPause(run, paused);
+    if (stored.scheduleKey && stored.scheduleKey !== scheduleKey &&
+        stored.queue.some(entry => entry !== run.playing)) {
+      const confirmed = stored.queue.find(entry => entry.confirmed);
+      if (confirmed && confirmed !== run.playing) {
+        stored.matchAt = Math.min(stored.matchAt ?? Infinity, stored.rssMatchAt ?? confirmed.at);
+        delete stored.terminal;
+      }
+      stored.queue = run.playing ? [run.playing] : [];
+      const lastPlayed = run.playing || stored.lastEntry;
+      stored.lastAt = Math.max(config.lastAt, lastPlayed?.at ?? -Infinity);
+      stored.lastEnd = Math.max(config.lastEnd, lastPlayed ? entryEnd(lastPlayed) : -Infinity);
+      delete stored.motionKey;
+      run.retryAt = 0;
+    }
     if (stored.terminal === 'expired' && config.cutoff > stored.cutoff) {
       delete stored.terminal;
       delete stored.finalQueued;
@@ -702,8 +724,9 @@ function getRun(timer, user) {
       lastEnd = at + config.total;
     }
     state.motionKey = motionKey;
-    saveRun(run);
   }
+  state.scheduleKey = scheduleKey;
+  saveRun(run);
   run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, state.lastAt, state.lastEnd)).next().value;
   run.source = original;
   return run;
@@ -751,9 +774,9 @@ async function collectDue(run, now) {
     now < run.nextAt + config.total ? run.nextAt : null;
   try {
     const range = { since: config.startedAt, cutoff: config.cutoff };
-    let earliest = run.stored.rssMatchAt ?? null;
+    let earliest = run.stored.matchAt ?? run.stored.rssMatchAt ?? null;
     let revealAt = liveAt;
-    if (liveAt !== null) {
+    if (liveAt !== null && run.stored.matchAt === undefined) {
       try {
         ({ earliest, revealAt } = await coordinatedReveal(run, liveAt));
       } catch (error) {
@@ -763,7 +786,7 @@ async function collectDue(run, now) {
     if (revealAt === liveAt && config.rss && earliest === null) {
       ({ earliest } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range,
         apiKey: config.rss.ai ? rssKeys.get(run.user) : undefined }));
-    } else if (revealAt === liveAt && !config.rss) {
+    } else if (revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
       ({ earliest } = await wheelRequest('matches', { label: config.label, ...range }));
     }
     if (run.config !== config) return;
@@ -777,12 +800,13 @@ async function collectDue(run, now) {
       const at = run.nextAt;
       const confirmed = earliest !== null && earliest <= at;
       const odds = run.forecast.spinOdds(state.lastAt, state.lastEnd, at);
-      const live = at === liveAt && !document.hidden && !state.paused;
+      const live = at === liveAt && state.matchAt === undefined && !document.hidden && !state.paused;
       queueSpin(run, at, odds, confirmed, live, live ? revealAt : null);
       state.lastAt = at;
       state.lastEnd = at + config.total;
       run.nextAt = spinTimes(run.schedule, at).next().value;
       if (confirmed) {
+        state.matchAt = earliest;
         state.terminal = 'confirmed';
         break;
       }
@@ -797,6 +821,7 @@ async function collectDue(run, now) {
         try { planOutcome(odds, config.minimums, config.count, true); }
         catch { odds = state.queue.at(-1)?.odds ?? state.lastOdds ?? run.forecast.spinOdds(config.lastAt, config.lastEnd, config.nextAt); }
         queueSpin(run, at, odds, true, false);
+        state.matchAt = earliest;
         state.terminal = 'confirmed';
       } else state.terminal = 'expired';
       state.cutoff = config.cutoff;
@@ -817,8 +842,14 @@ function queueSpin(run, at, odds, confirmed, live, revealAt = null) {
   const config = spinAppearance(run.config);
   const from = state.scheduledAngles;
   const { motion } = scheduledMotion(run.timerId, at, odds, config, confirmed, from);
-  state.queue.push({ at, odds, confirmed, config, from, live, revealAt });
+  state.queue.push({ at, odds, confirmed, config, from, live, revealAt,
+    previousAt: state.lastAt, previousEnd: state.lastEnd });
   state.scheduledAngles = restingAngles(motion);
+}
+
+function entryEnd(entry) {
+  const { count, animation } = entry.config;
+  return entry.at + spinDuration(count, animation.duration, animation.mode);
 }
 
 function entryMotion(run, entry) {
@@ -952,19 +983,36 @@ function showWaitingOdds(view, run, smooth) {
   const nextChance = Math.exp(odds.logGreen);
   const entry = smooth && state.lastEntry;
   const start = entry?.finishedAt ?? state.lastEnd;
-  const angles = state.scheduledAngles;
+  const angles = state.angles ?? state.scheduledAngles;
   const previous = entry && entryMotion(run, entry).outcome;
   const previousChance = entry ? Math.exp(entry.odds.logGreen) : nextChance;
-  const canResize = previous && previous.wheels.length === next.wheels.length && start < nextAt;
+  const canResize = previous && start < nextAt;
   if (!canResize || (previous.rareFraction === next.rareFraction && previousChance === nextChance &&
-      previous.wheels.every((wheel, i) => wheel.commonColor === next.wheels[i].commonColor && wheel.rareColor === next.wheels[i].rareColor) &&
+      previous.wheels.length === next.wheels.length && previous.wheels.every((wheel, i) =>
+        wheel.commonColor === next.wheels[i].commonColor && wheel.rareColor === next.wheels[i].rareColor &&
+        angles[i] === state.scheduledAngles[i]) &&
       COLORS.every(color => entry.config.colors[color] === config.colors[color]))) {
-    makeStack(view.stack, next, config.colors, angles);
+    makeStack(view.stack, next, config.colors, state.scheduledAngles);
     view.odds.textContent = 'Chance this spin ' + percent(nextChance);
     return;
   }
 
-  const wheels = makeStack(view.stack, previous, entry.config.colors, angles);
+  // Keep the last wheel paired with the last wheel, where the rare result is shown.
+  const previousIndexes = next.wheels.map((_, i) =>
+    i === next.wheels.length - 1 ? previous.wheels.length - 1 : Math.min(i, previous.wheels.length - 1));
+  const previousWheels = previousIndexes.map(i => previous.wheels[i]);
+  const previousAngles = previousIndexes.map(i => angles[i] ?? 0);
+  const oldWidth = view.stack.firstElementChild?.getBoundingClientRect().width;
+  const wheels = makeStack(view.stack, { ...previous, wheels: previousWheels }, entry.config.colors, previousAngles);
+  if (oldWidth && previous.wheels.length !== next.wheels.length) {
+    const newWidth = wheels[0].icon.getBoundingClientRect().width;
+    const duration = Math.min(350, nextAt - wheelNow());
+    if (newWidth && newWidth !== oldWidth && duration > 0) {
+      for (const { icon } of wheels) {
+        icon.animate([{ scale: oldWidth / newWidth }, { scale: 1 }], { duration, easing: 'ease-out' });
+      }
+    }
+  }
   const interpolate = (from, to, progress) => (1 - progress) * from + progress * to;
   function paint() {
     if (!view.stack.isConnected || view.shownAt !== nextAt ||
@@ -974,13 +1022,16 @@ function showWaitingOdds(view, run, smooth) {
     const progress = Math.max(0, Math.min(1, (wheelNow() - start) / (nextAt - start)));
     const fraction = interpolate(previous.rareFraction, next.rareFraction, progress);
     wheels.forEach((rendered, i) => {
-      const from = previous.wheels[i];
+      const from = previousWheels[i];
+      const angle = previousAngles[i];
+      const target = state.scheduledAngles[i] ?? 0;
+      const rotation = ((target - angle + 540) % 360) - 180;
       const to = next.wheels[i];
       if (from.commonColor === to.rareColor && from.rareColor === to.commonColor &&
           entry.config.colors[from.commonColor] === config.colors[from.commonColor] &&
           entry.config.colors[from.rareColor] === config.colors[from.rareColor]) {
         // Keep each result's color when the larger and smaller wedges trade places.
-        positionWheel(rendered, (angles[i] ?? 0) + next.rareFraction * 360 * progress);
+        positionWheel(rendered, angle + (rotation + next.rareFraction * 360) * progress);
         resizeWheel(rendered, interpolate(previous.rareFraction, 1 - next.rareFraction, progress), from);
         return;
       }
@@ -992,6 +1043,7 @@ function showWaitingOdds(view, run, smooth) {
           shape.style.fill = progress === 1 ? newFill : `color-mix(in srgb, ${oldFill} ${(1 - progress) * 100}%, ${newFill})`;
         }
       }
+      positionWheel(rendered, angle + rotation * progress);
       resizeWheel(rendered, fraction, progress < .5 ? from : to);
     });
     const caption = 'Chance this spin ' + percent(interpolate(previousChance, nextChance, progress));
@@ -1100,13 +1152,13 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     const { outcome, motion } = entryMotion(run, entry);
     const liveAt = entry.live ? entry.revealAt ?? entry.at : null;
     if (liveAt !== null && now < liveAt) return;
-    run.playing = true;
+    run.playing = entry;
     Promise.all(active.map(view => {
       view.odds.textContent = 'Chance this spin ' + percent(Math.exp(entry.odds.logGreen));
       view.shownAt = null;
       return animate(view.stack, outcome, appearance.colors, motion, +view.speed.value, () => state.paused, liveAt);
     })).then(results => {
-      if (run.stored === state && results.some(Boolean)) {
+      if (run.stored === state && state.queue[0] === entry && results.some(Boolean)) {
         state.angles = restingAngles(motion);
         state.queue.shift();
         entry.finishedAt = entry.live ? liveAt + motion.duration : wheelNow();
