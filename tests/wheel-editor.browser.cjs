@@ -136,10 +136,17 @@ const assert = require('node:assert/strict');
       await page.locator('#f_name').fill('Marble alpha test');
       await page.locator('#f_mode').selectOption('chance');
       await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
-      await page.locator('#wheelMarbleSettings summary').click();
+      await page.locator('#wheelMarbleSettings > summary').click();
       await page.locator('#wheelAnimationType').selectOption('marble');
       await page.locator('#wheelForecast').fill('');
       await page.locator('#wheelMarbleDuration').fill('1');
+      await page.locator('#wheelMarbleMode').selectOption('manual');
+      await page.getByRole('button', { name: 'Add race', exact: true }).click();
+      const raceTwo = page.locator('#wheelMarbleRaceRows fieldset').nth(1);
+      await raceTwo.getByLabel('Marbles', { exact: true }).fill('20--30');
+      await raceTwo.getByLabel('Pin marbles').check();
+      await page.locator('#wheelMarblePlan').filter({ hasText: '2 races' }).waitFor();
+      await page.locator('#wheelMarbleMode').selectOption('auto');
       await page.locator('#wheelInterval').fill('2');
       await page.locator('#wheelMarblePlan').filter({ hasText: '5% test chance' }).waitFor({ timeout: 4000 })
         .catch(async error => { throw new Error((await page.locator('#wheelMarblePlan').textContent()) + ' ' + errors.join(', '), { cause: error }); });
@@ -154,6 +161,7 @@ const assert = require('node:assert/strict');
       await page.locator('#saveBtn').click();
       const marbleCard = page.locator('.card').filter({ hasText: 'Marble alpha test' });
       await marbleCard.locator('.marble-course canvas').waitFor();
+      await marbleCard.locator('.wheel-details [role=status]').filter({ hasText: /Your marble (won|was eliminated)/ }).waitFor();
       await marbleCard.locator('.wheel-countdown').filter({ hasText: /^Next run in / }).waitFor();
       assert.equal(timers.find(timer => timer.name === 'Marble alpha test').wheel.marble.test, true);
       assert.deepEqual(errors, []);
@@ -582,7 +590,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=30');
+      const wheel = await import('/wheel/client.mjs?v=31');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -616,7 +624,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
     const cadence = await page.evaluate(async timer => {
-      const wheel = await import('/wheel/client.mjs?v=30');
+      const wheel = await import('/wheel/client.mjs?v=31');
       const editor = wheel.setupEditor();
       const user = 'cadence-regression';
       const anchor = Date.now() - 11_000;
@@ -680,7 +688,7 @@ const assert = require('node:assert/strict');
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
     const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=30');
+      const wheel = await import('/wheel/client.mjs?v=31');
       const editor = wheel.setupEditor();
       const user = 'gmail-regression';
       const timerA = { ...source, id: 'gmail-a' };

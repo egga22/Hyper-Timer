@@ -1,3 +1,4 @@
+import { bindManualRaces } from '../marble/manual-editor.mjs';
 import { autoRaces, manualRaces, readRange, chooseRange } from '../marble/planner.mjs';
 import { compileRaces } from '../marble/model.mjs';
 import { playMarble } from '../marble/playback.mjs';
@@ -317,7 +318,7 @@ function readMarble(forecast, test, next, firstStart, firstEnd, repeating) {
       const probabilities = forecasts(candidate);
       const plan = autoRaces(probabilities, precision);
       if (plan.count > candidate) continue;
-      settings.plan = { count: candidate, racers: plan.racers, digits: !!plan.digits };
+      settings.plan = { count: candidate, racers: plan.racers, digits: !!plan.digits, variable: !!plan.variable };
       count = candidate;
       break;
     }
@@ -512,6 +513,7 @@ export function templateFromTimer(timer, user) {
 }
 
 export function setupEditor() {
+  const renderManualRaces = bindManualRaces(field('MarbleRaceRows'), field('MarbleRules'));
   let editing;
   let owner;
   let templateDefaults;
@@ -781,6 +783,7 @@ export function setupEditor() {
     field('MarbleIdeal').value = (marble?.ideal ?? 120000) / 1000;
     field('MarblePrecision').value = marble?.precision ?? 1;
     field('MarbleRules').value = JSON.stringify(marble?.rules ?? defaultMarbleRules, null, 2);
+    renderManualRaces();
     field('MarbleColor').value = marble?.color ?? '#faf5e8';
     field('MarbleHighlight').checked = marble?.highlight ?? true;
     field('MarbleFinish').value = marble?.finish ?? 'all';
@@ -825,7 +828,8 @@ export function setupEditor() {
         const represented = compileRaces(preview).probability * 100;
         const digits = marble.mode === 'auto' ? marble.precision : 2;
         field('MarblePlan').textContent = `${count} ${count === 1 ? 'race' : 'races'} · ${total / 1000} s planned` +
-          (marble.plan ? ` · ${marble.plan.racers} marbles per race` : '') +
+          (marble.plan?.variable ? ' · Marble count varies by run'
+            : marble.plan ? ` · ${marble.plan.racers} marbles per race` : '') +
           (marble.test ? ' · 5% test chance' : '') +
           ` · First run: ${percent(chance)} forecast, ${represented.toFixed(digits)}% by rank bands` +
           (total > marble.ideal ? ` · ${(total - marble.ideal) / 1000} s longer than ideal` : '') +
@@ -906,8 +910,11 @@ export function setupEditor() {
     },
     async save(timer, id) {
       const run = timer?.wheel && (!timer.wheel.marble || !field('MarbleSettings').hidden) ? getRun(timer, owner) : null;
-      const config = readEditor(timer, false, { templateDefaults, run });
-      if (config.overlap > .001 && !await overlapAccepted()) throw new Error('Adjust the schedule or duration and try again.');
+      let config = readEditor(timer, false, { templateDefaults, run });
+      if (config.overlap > .001) {
+        if (!await overlapAccepted()) throw new Error('Adjust the schedule or duration and try again.');
+        config = readEditor(timer, false, { templateDefaults, run });
+      }
       if (config.marble?.test) return config;
       const apiKey = config.rss?.ai ? editorKey() : undefined;
       const gmailKey = config.gmailDecision ? field('GmailKey').value.trim() : '';
@@ -1201,8 +1208,6 @@ function queueSpin(run, at, odds, confirmed, live, revealAt = null) {
     const random = wheelRandom(run.timerId, at, 'marble ranges');
     const races = config.marble.mode === 'manual' ? manualRaces(config.marble.rules, random)
       : run.marblePlan.races(Math.exp(odds.logGreen));
-    const realized = compileRaces(races).probability;
-    if (realized <= 0 || realized >= 1) throw new Error('The configured rank bands need a possible win and loss. Adjust the Marble Race settings.');
     state.queue.push({ at, odds, confirmed, config, races, live, revealAt,
       previousAt: state.lastAt, previousEnd: state.lastEnd });
     return;
@@ -1262,7 +1267,7 @@ export function attachWheel(card, onContinue, marble) {
   chanceSlot.dataset.widthSample = '>99.999999%';
   const chance = document.createElement('span');
   chanceSlot.append(chance);
-  odds.append(marble ? 'Forecast chance this run ' : 'Chance this spin ', chanceSlot);
+  odds.append(marble?.test ? 'Test chance this run ' : marble ? 'Forecast chance this run ' : 'Chance this spin ', chanceSlot);
   const countdown = document.createElement('div');
   countdown.className = 'wheel-countdown';
   const progress = document.createElement('canvas');
@@ -1272,7 +1277,7 @@ export function attachWheel(card, onContinue, marble) {
   const status = document.createElement('div');
   status.setAttribute('role', 'status');
   const speed = document.createElement('select');
-  speed.setAttribute('aria-label', 'Wheel replay speed');
+  speed.setAttribute('aria-label', marble ? 'Marble Race replay speed' : 'Wheel replay speed');
   speed.append(...[1, 2, 4, 8, 16].map(n => new Option(n + '× replay', n)));
   const continuation = document.createElement('button');
   continuation.className = 'btn';
@@ -1461,7 +1466,8 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   for (const card of cards) {
     const button = card.querySelector('[data-act="pause"]');
     if (!button) continue;
-    const label = state.paused ? 'Resume Wheel playback' : 'Pause Wheel playback';
+    const activity = timer.wheel.marble ? 'Marble Race' : 'Wheel';
+    const label = `${state.paused ? 'Resume' : 'Pause'} ${activity} playback`;
     if (button.title !== label) {
       button.title = label;
       button.setAttribute('aria-label', label);
@@ -1494,13 +1500,14 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     : state.terminal === 'expired' ? 'Expired' : state.lastEntry?.config.marble
       ? (state.lastEntry.confirmed ? 'Your marble won' : 'Your marble was eliminated') : '');
   for (const view of active) {
-    if ((!run.playing?.config.marble || state.paused) && view.status.textContent !== status) view.status.textContent = status;
+    if ((!run.playing?.config?.marble || state.paused) && view.status.textContent !== status) view.status.textContent = status;
     view.speed.hidden = queued < 2;
     view.continuation.hidden = state.terminal !== 'expired' || !!queued;
     const waiting = scheduledCountdown && !queued;
     const style = timer.wheel.countdown || 'bar';
-    view.countdown.hidden = !scheduledCountdown;
-    view.progress.hidden = !scheduledCountdown || style === 'none';
+    const racing = !!run.playing?.config?.marble;
+    view.countdown.hidden = !scheduledCountdown || racing;
+    view.progress.hidden = !scheduledCountdown || racing || style === 'none';
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];

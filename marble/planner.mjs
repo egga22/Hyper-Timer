@@ -74,6 +74,31 @@ export function autoRaces(probabilities, precision, preferred = 24, saved) {
   if (saved?.digits) return { ...saved, races: probability => digitRaces(rounded(probability), saved.count) };
   const fields = Array.from({ length: 99 }, (_, i) => i + 2)
     .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+  function variablePlan(count) {
+    const choices = new Map();
+    function find(target) {
+      if (choices.has(target)) return choices.get(target);
+      for (const racers of fields) {
+        const winners = findProduct(target, unit / 2, racers, count);
+        if (winners) {
+          const match = { racers, winners };
+          choices.set(target, match);
+          return match;
+        }
+      }
+      return null;
+    }
+    if (!targets.every(find)) return null;
+    return {
+      count, variable: true,
+      races(probability) {
+        const match = find(rounded(probability));
+        if (!match) throw new Error('The saved Auto race count cannot represent the updated forecast. Reopen the editor to replan.');
+        return match.winners.map(winners => ({ racers: match.racers, bands: rankBands(winners, match.racers) }));
+      }
+    };
+  }
+  if (saved?.variable) return variablePlan(saved.count);
   for (let count = saved?.count ?? 1; count <= (saved?.count ?? Math.min(3, digitCount)); count++) {
     for (const racers of saved ? [saved.racers] : fields) {
       const choices = new Map();
@@ -94,9 +119,41 @@ export function autoRaces(probabilities, precision, preferred = 24, saved) {
         };
       }
     }
+    if (!saved) {
+      const variable = variablePlan(count);
+      if (variable) return variable;
+    }
   }
   if (saved) throw new Error('The saved Auto field cannot represent the updated forecast. Reopen the editor to replan.');
   return { count: digitCount, racers: 100, digits: true, races: probability => digitRaces(rounded(probability), digitCount) };
+}
+
+function suggestRankFix(race, field, fieldPinned, bands) {
+  let paths = new Map([[0, { cost: 0, changes: [] }]]);
+  const items = [
+    ...bands.map((band, index) => ({ ...band, name: `band ${index + 1} end rank` })),
+    { range: field, pinned: fieldPinned, name: 'marble count' }
+  ];
+  for (const { range, pinned, name } of items) {
+    const next = new Map();
+    let best;
+    for (let value = 1; value <= 100; value++) {
+      const candidate = paths.get(value - 1);
+      if (candidate && (!best || candidate.cost < best.cost)) best = candidate;
+      if (!best || (name === 'marble count' && value < 2)) continue;
+      const difference = Math.max(range.low - value, value - range.high, 0);
+      if (difference && pinned) continue;
+      next.set(value, {
+        cost: best.cost + difference,
+        changes: difference ? [...best.changes, `${name} to include ${value}`] : best.changes
+      });
+    }
+    paths = next;
+  }
+  const best = [...paths.values()].reduce((lowest, path) =>
+    !lowest || path.cost < lowest.cost ? path : lowest, null);
+  return best ? `Race ${race} rank bands conflict. Change ${best.changes.join(' and ')}.`
+    : `Race ${race} rank bands conflict. The pinned values cannot coexist.`;
 }
 
 export function manualRaces(rows, random = () => 0) {
@@ -122,13 +179,9 @@ export function manualRaces(rows, random = () => 0) {
     const highs = [];
     const lows = [];
     let prefix = 0;
-    for (const [i, { range, pinned }] of choices.entries()) {
+    for (const [i, { range }] of choices.entries()) {
       const low = Math.max(prefix + 1, range.low);
-      if (low > caps[i]) {
-        throw new Error(`Race ${race} rank bands conflict. ${pinned && row.pinned
-          ? 'The pinned values cannot coexist.' : pinned && !row.pinned
-            ? 'Increase the field size or adjust an earlier unpinned rank.' : 'Widen or lower an unpinned rank band.'}`);
-      }
+      if (low > caps[i]) throw new Error(suggestRankFix(race, field, row.pinned, choices));
       lows[i] = low;
       highs[i] = prefix = range.fixed ? low : caps[i];
     }

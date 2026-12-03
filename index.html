@@ -270,10 +270,16 @@
             <div class="field"><label for="wheelMarbleDuration">Seconds per race</label><input id="wheelMarbleDuration" type="number" min="1" value="60"></div>
             <div class="field"><label for="wheelMarbleIdeal">Ideal total seconds</label><input id="wheelMarbleIdeal" type="number" min="1" value="120"></div>
             <div class="field"><label for="wheelMarblePrecision">Decimal places in percent chance</label><input id="wheelMarblePrecision" type="number" min="0" max="4" step="1" value="1"></div>
-            <div class="field" id="wheelMarbleManual" hidden>
-              <label for="wheelMarbleRules">Races and rank bands (JSON)</label>
-              <textarea id="wheelMarbleRules" rows="7" spellcheck="false"></textarea>
-              <p class="small">List races in order. Each race has racers and bands. Each band has through and action, with “all” as the last rank. Actions are advance, win, lose, retry, skip, back, and restart. Use 20--30 to lock a value across runs or 20-30 to let it vary. Add "pinned": true to a race or band to protect its value.</p>
+            <div id="wheelMarbleManual" hidden>
+              <p class="small">Use 20--30 to lock a value across runs or 20-30 to let it vary. Pin values you want to protect from suggested fixes.</p>
+              <div id="wheelMarbleRaceRows"></div>
+              <details>
+                <summary>Race settings JSON</summary>
+                <div class="field">
+                  <label for="wheelMarbleRules">Races and rank bands</label>
+                  <textarea id="wheelMarbleRules" rows="7" spellcheck="false"></textarea>
+                </div>
+              </details>
             </div>
             <div class="field"><label for="wheelMarbleColor">Your marble color</label><input id="wheelMarbleColor" type="color" value="#faf5e8"></div>
             <label><input id="wheelMarbleHighlight" type="checkbox" checked> Highlight your marble</label>
