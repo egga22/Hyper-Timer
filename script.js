@@ -485,7 +485,7 @@
   let wheelEditor;
   let wheelLoading;
   let wheelPreparation;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=29");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=30");
   function canUseWheel() {
     return !!currentUser;
   }
@@ -5049,10 +5049,17 @@
     const big=document.createElement("div"); big.className="big";
     const span=document.createElement("span"); span.className="flip";
     const template = t.units==="custom" ? resolveCustomFormatValue(t.format) : null;
-    span.textContent = fmt(remainingForDisplay(t), t.units, t.ms==="on", template, t.name, t);
+    const text = fmt(remainingForDisplay(t), t.units, t.ms==="on", template, t.name, t);
+    span.textContent = text;
     
     if (t.units === "autopct") {
       span.classList.add("percent-countdown");
+      const percentage = document.createElement("span");
+      percentage.className = "fixed-percentage";
+      percentage.dataset.widthSample = `(${(100).toFixed(percentageDigits(t.percentDigits))}%)`;
+      percentage.append(document.createElement("span"));
+      span.replaceChildren(document.createTextNode(""), percentage);
+      updateCountdownText(span, text);
       updatePercentHover(span, t, userPreferences.percentHoverEnabled);
       span.addEventListener("pointerenter", () => updatePercentHover(span, t, userPreferences.percentHoverEnabled));
     }
@@ -5060,6 +5067,17 @@
     big.appendChild(span); return big;
   }
   
+  function updateCountdownText(span, text) {
+    const percentage = span.lastElementChild;
+    if (!percentage) {
+      span.textContent = text;
+      return;
+    }
+    const split = text.lastIndexOf("(");
+    span.firstChild.data = text.slice(0, split);
+    percentage.firstElementChild.textContent = text.slice(split);
+  }
+
   function percentageDigits(value) {
     return Math.min(6, Math.max(0, Math.trunc(Number(value) || 0)));
   }
@@ -5581,7 +5599,7 @@
         const { txt } = nodes;
         if (txt?.dataset?.nextPercent !== undefined && txt.matches(":hover")) updatePercentHover(txt, t, true);
         if (txt && txt.textContent !== newTxt){
-          txt.textContent = newTxt;
+          updateCountdownText(txt, newTxt);
           txt.style.transform = "perspective(400px) rotateX(16deg)";
           clearTimeout(nodes.flipTimeout);
           nodes.flipTimeout = setTimeout(()=>txt.style.transform = "perspective(400px) rotateX(0deg)", 120);
