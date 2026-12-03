@@ -532,7 +532,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=25');
+      const wheel = await import('/wheel/client.mjs?v=26');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -548,6 +548,23 @@ const assert = require('node:assert/strict');
     assert.equal(frames.frames.length, 2);
     assert.ok(frames.frames.every(frame => frame.style === 'letters' && frame.duration === 60_000 && frame.remaining < frame.duration));
     assert.ok(frames.frames[1].remaining < frames.frames[0].remaining);
+    await page.locator('#tplBtn').click();
+    await page.locator('#templateNew').click();
+    await page.locator('#f_name').fill('Minutes only');
+    await page.locator('#f_minutes').fill('42');
+    await page.locator('#f_hours').fill('3');
+    await page.locator('#templateFieldList [value="f_minutes"]').check();
+    await page.locator('#saveBtn').click();
+    const partial = page.locator('.template-item').filter({ hasText: 'Minutes only' });
+    await partial.getByRole('button', { name: 'Edit' }).click();
+    assert.equal(await page.locator('#f_minutes').inputValue(), '42');
+    assert.equal(await page.locator('#templateFieldList [value="f_hours"]').isChecked(), false);
+    await page.keyboard.press('Escape');
+    if (!(await page.locator('#templateLibrary').isVisible())) await page.locator('#tplBtn').click();
+    await partial.getByRole('button', { name: 'Use', exact: true }).click();
+    assert.equal(await page.locator('#f_minutes').inputValue(), '42');
+    assert.equal(await page.locator('#f_hours').inputValue(), '0');
+    await page.keyboard.press('Escape');
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }

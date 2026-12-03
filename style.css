@@ -246,8 +246,13 @@ button.pill{background:transparent; cursor:pointer}
 :is(.card:fullscreen,.card.fullscreen-fallback)[data-placement="overlay"]:not([data-display-style="none"]) .big{position:absolute;bottom:50%;transform:translateY(50%)}
 
 .fullscreen-category-section{display:grid;gap:10px;border-top:1px solid #343547;padding-top:14px}.fullscreen-category-section h3{margin:0}.fullscreen-category-section .layout-preview{min-height:84px}
-.editing-template :is(.template-schedule-field,#durationFields,#datetimeFields,#smartFields,#startOverrideRow,#startPctRow,#loopingSection){display:none!important}
-.editing-template :is(#wheelGmailSettings,#wheelTemporarySetting,#wheelTestFeed){display:none!important}
+/* A template can capture settings for more than one timer mode. */
+.editing-template .field.invisible{display:flex!important}
+.editing-template .field-row.invisible{display:grid!important}
+.editing-template :is(details,.field-group).invisible{display:block!important}
+.editing-template [data-visual-field][hidden]{display:revert!important}
+#templateFieldList label{display:flex;align-items:flex-start;gap:6px}
+.editing-legacy-wheel-template:not(:has(#templateFieldList input[value="wheelLabel"]:checked)) #wheelGmailSettings,.editing-template :is(#wheelTemporarySetting,#wheelTestFeed){display:none!important}
 #templateEditorStatus{padding:9px 12px;background:#1e2341;border:1px solid #393f6c;border-radius:10px}
 
 #templateLibrary{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border-radius:0;background:#0b0c10}
