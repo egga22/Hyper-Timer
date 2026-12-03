@@ -13,7 +13,7 @@ const field = name => $('wheel' + name);
 const colorField = color => color[0].toUpperCase() + color.slice(1);
 const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
 const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
-  : n > .99999999 && n < 1 ? '>99.999999%' : `${+(n * 100).toPrecision(5)}%`;
+  : n > .99999999 && n < 1 ? '>99.999999%' : `${(n * 100).toPrecision(5)}%`;
 const dateInput = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 19);
 const rssKeys = new Map();
 const validApiKey = value => /^[\w-]{16,512}$/.test(value || '');
@@ -1264,7 +1264,8 @@ export function attachWheel(card, onContinue, marble) {
   odds.className = 'wheel-odds';
   const chanceSlot = document.createElement('span');
   chanceSlot.className = 'fixed-percentage';
-  chanceSlot.dataset.widthSample = '>99.999999%';
+  // Five significant digits use the most space just above the exponential cutoff.
+  chanceSlot.dataset.widthSample = '0.0000010000%';
   const chance = document.createElement('span');
   chanceSlot.append(chance);
   odds.append(marble?.test ? 'Test chance this run ' : marble ? 'Forecast chance this run ' : 'Chance this spin ', chanceSlot);
