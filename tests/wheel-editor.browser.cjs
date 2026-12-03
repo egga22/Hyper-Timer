@@ -259,40 +259,6 @@ const assert = require('node:assert/strict');
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
     assert.equal(timers[0].wheel.count, 2);
-    const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=28');
-      const editor = wheel.setupEditor();
-      const user = 'gmail-regression';
-      const timerA = { ...source, id: 'gmail-a' };
-      const timerB = { ...source, id: 'gmail-b' };
-      const key = document.getElementById('wheelGmailKey');
-      const keyStatus = document.getElementById('wheelGmailKeyStatus');
-      const fakeKey = 'mock-gmail-key-only-a';
-      editor.open(timerA, user, null, false, true);
-      await editor.loadLabels('Label_1');
-      document.getElementById('wheelGmailDecision').checked = true;
-      document.getElementById('wheelGmailCriteria').value = 'A shipping confirmation';
-      key.value = fakeKey;
-      timerA.wheel = await editor.save(timerA, timerA.id);
-      editor.open(timerB, user, null, false, true);
-      const otherStatus = keyStatus.textContent;
-      const fieldCleared = !key.value;
-      editor.open(timerA, user, null, false, true);
-      const savedStatus = keyStatus.textContent;
-      document.getElementById('wheelGmailForgetKey').click();
-      return {
-        config: timerA.wheel.gmailDecision, oldLabel: timerA.wheel.label,
-        leaked: JSON.stringify(timerA).includes(fakeKey) || JSON.stringify(localStorage).includes(fakeKey),
-        fieldCleared, otherStatus, savedStatus, forgottenStatus: keyStatus.textContent
-      };
-    }, structuredClone(source));
-    assert.deepEqual(gmail.config, { model: 'gpt-4.1-mini', prompt: 'A shipping confirmation', label: 'Label_1' });
-    assert.equal(gmail.oldLabel, undefined);
-    assert.equal(gmail.leaked, false);
-    assert.equal(gmail.fieldCleared, true);
-    assert.match(gmail.savedStatus, /key is available for this timer/);
-    assert.match(gmail.otherStatus, /Enter a key/);
-    assert.match(gmail.forgottenStatus, /Enter a key/);
     assert.deepEqual(errors, []);
 
     await page.locator('#addBtn').click();
@@ -665,6 +631,40 @@ const assert = require('node:assert/strict');
     assert.ok(cadence.counts.every(count => count === 2));
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
+    const gmail = await page.evaluate(async source => {
+      const wheel = await import('/wheel/client.mjs?v=28');
+      const editor = wheel.setupEditor();
+      const user = 'gmail-regression';
+      const timerA = { ...source, id: 'gmail-a' };
+      const timerB = { ...source, id: 'gmail-b' };
+      const key = document.getElementById('wheelGmailKey');
+      const keyStatus = document.getElementById('wheelGmailKeyStatus');
+      const fakeKey = 'mock-gmail-key-only-a';
+      editor.open(timerA, user, null, false, true);
+      await editor.loadLabels('Label_1');
+      document.getElementById('wheelGmailDecision').checked = true;
+      document.getElementById('wheelGmailCriteria').value = 'A shipping confirmation';
+      key.value = fakeKey;
+      timerA.wheel = await editor.save(timerA, timerA.id);
+      editor.open(timerB, user, null, false, true);
+      const otherStatus = keyStatus.textContent;
+      const fieldCleared = !key.value;
+      editor.open(timerA, user, null, false, true);
+      const savedStatus = keyStatus.textContent;
+      document.getElementById('wheelGmailForgetKey').click();
+      return {
+        config: timerA.wheel.gmailDecision, oldLabel: timerA.wheel.label,
+        leaked: JSON.stringify(timerA).includes(fakeKey) || JSON.stringify(localStorage).includes(fakeKey),
+        fieldCleared, otherStatus, savedStatus, forgottenStatus: keyStatus.textContent
+      };
+    }, structuredClone(source));
+    assert.deepEqual(gmail.config, { model: 'gpt-4.1-mini', prompt: 'A shipping confirmation', label: 'Label_1' });
+    assert.equal(gmail.oldLabel, undefined);
+    assert.equal(gmail.leaked, false);
+    assert.equal(gmail.fieldCleared, true);
+    assert.match(gmail.savedStatus, /key is available for this timer/);
+    assert.match(gmail.otherStatus, /Enter a key/);
+    assert.match(gmail.forgottenStatus, /Enter a key/);
     assert.deepEqual(errors, []);
     console.log('PASS Wheel editor, positions, pause, replay, subanimations, templates, RSS and role gating.');
   } finally { await browser.close(); }
