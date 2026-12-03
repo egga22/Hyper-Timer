@@ -5094,9 +5094,32 @@
   }
 
   const stackCanvases = new WeakMap();
-  function drawAnimationStack(cvs, settings, phase, duration) {
-    const { stack } = settings;
+  function planAnimationStack(stack, duration) {
     const items = stack.items.slice(0, STACK_ITEM_LIMIT);
+    const steps = clamp(Math.round(Math.pow(Math.max(1, duration / 1000), 1 / Math.max(1, items.length))), 8, 40);
+    let frames = 1;
+    const panels = items.map(item => {
+      const nested = item?.style === "multibar" && Array.isArray(item.settings?.stack?.items)
+        ? planAnimationStack(item.settings.stack, duration) : null;
+      const letters = item?.style === "letters" ? planLetters(duration, item.settings?.letters_n) : null;
+      const radix = !item || item.style === "none" ? 1 : nested?.frames ?? (letters ? letters.frames + 1 : steps);
+      const panel = { item, nested, letters, radix, stride: frames };
+      frames *= radix;
+      return panel;
+    });
+    return { frames, panels };
+  }
+
+  function stackPanelDigit(units, { radix, stride }) {
+    const position = units / stride;
+    return (stride === 1 ? position : Math.floor(position)) % radix;
+  }
+
+  function drawAnimationStack(cvs, settings, phase, duration, plan = planAnimationStack(settings.stack, duration),
+    units = clamp(phase, 0, 1) * plan.frames) {
+    const { stack } = settings;
+    const { panels: entries, frames } = plan;
+    const items = entries;
     if (!items.length) return;
     const columns = stack.layout === "horizontal" ? items.length
       : stack.layout === "grid" ? clamp(Math.trunc(+stack.columns) || 1, 1, items.length) : 1;
@@ -5109,19 +5132,26 @@
     const panels = stackCanvases.get(cvs) || [];
     stackCanvases.set(cvs, panels);
     const ctx = cvs.getContext("2d");
-    for (const [index, item] of items.entries()) {
+    for (const [index, entry] of entries.entries()) {
+      const { item, nested, letters, radix, stride } = entry;
       if (!item || !KNOWN_ANIMATION_STYLES.includes(item.style)) continue;
       const panel = panels[index] ??= document.createElement("canvas");
       if (panel.width !== width) panel.width = width;
       if (panel.height !== height) panel.height = height;
       panel.getContext("2d").clearRect(0, 0, width, height);
-      drawCountdownStyle(panel, subanimationAppearance(settings, { stack: null, ...item.settings }), phase, duration, item.style, true);
+      const appearance = subanimationAppearance(settings, { stack: null, ...item.settings });
+      const digit = stackPanelDigit(units, entry);
+      const panelPhase = phase >= 1 ? 1 : Math.min(1, digit / (letters ? letters.frames : radix));
+      const cycleDuration = duration * (radix * stride / frames);
+      if (nested) drawAnimationStack(panel, appearance, panelPhase, cycleDuration, nested, digit);
+      else drawCountdownStyle(panel, appearance, panelPhase, cycleDuration, item.style, true,
+        letters?.n);
       ctx.drawImage(panel, (index % columns) * (width + gap), Math.floor(index / columns) * (height + gap));
     }
     panels.length = items.length;
   }
 
-  function drawCountdownStyle(cvs, settings, phase, duration, style, allowLetters) {
+  function drawCountdownStyle(cvs, settings, phase, duration, style, allowLetters, stackLettersCount = null) {
     const ctx = cvs.getContext("2d");
     const { width, height } = cvs;
     const dpr = window.devicePixelRatio || 1;
@@ -5162,7 +5192,7 @@
     }
 
     if (style === "letters") {
-      const plan = planLetters(duration, settings.letters_n);
+      const plan = planLetters(duration, stackLettersCount ?? settings.letters_n);
       const frame = phase * plan.frames;
       const nestedStyle = normalizeSubanimation(settings.lettersSubanimation ?? "none");
       const showNested = plan.frameMs > 1000 && phase < 1 && nestedStyle !== "none";
@@ -5171,7 +5201,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = color;
-      ctx.fillText(lettersFromIndex(Math.floor(frame), plan.n), width / 2, Math.max(0, letterHeight) / 2, width);
+      ctx.fillText(lettersFromIndex(Math.floor(frame + 1e-9), plan.n), width / 2, Math.max(0, letterHeight) / 2, width);
       if (showNested) {
         const nestedSettings = subanimationAppearance(settings, settings.lettersSubanimationSettings);
         drawSubanimation(cvs, nestedSettings, frame % 1, nestedStyle, plan.frameMs);
