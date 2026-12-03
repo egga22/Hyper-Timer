@@ -4761,7 +4761,10 @@
       && (nativeCard.dataset.proPart || null) === splitStyle
       && nativeCard.dataset.displayStyle === displayStyle
       ? nativeCard : document.createElement("div");
-    if (card === nativeCard) card.replaceChildren();
+    if (card === nativeCard) {
+      cardUpdateNodes.delete(card);
+      card.replaceChildren();
+    }
     card.className = "card";
     card.dataset.id = t.id;
     card.dataset.displayStyle = displayStyle;
@@ -4822,7 +4825,8 @@
       const baseLabel = PRO_SPLIT_LABELS[splitStyle] || splitStyle.toUpperCase();
       styleLabel = `Pro • ${baseLabel}`;
     } else {
-      styleLabel = t.style === "pro" ? "PRO MODE" : (fallbackStyle||"bar").toUpperCase();
+      styleLabel = t.style === "pro" ? "PRO MODE"
+        : (PRO_SPLIT_LABELS[fallbackStyle] || fallbackStyle).toUpperCase();
     }
     subt.className="subtitle";
     subt.textContent = (t.mode==="duration"?"Duration":(t.mode==="smart"?"Smart":"Target"))+" • "+styleLabel+" • "+unitLabel;
@@ -5417,7 +5421,8 @@
       if (panel.height !== height) panel.height = height;
       panel.getContext("2d").clearRect(0, 0, width, height);
       const appearance = subanimationAppearance(settings, { stack: null, ...item.settings });
-      const digit = stackPanelDigit(units, entry);
+      // The letter changes on a carry, but its subanimation fills between carries.
+      const digit = letters ? (units / stride) % radix : stackPanelDigit(units, entry);
       const panelPhase = phase >= 1 ? 1 : Math.min(1, digit / (letters ? letters.frames : radix));
       const cycleDuration = duration * (radix * stride / frames);
       if (nested) drawAnimationStack(panel, appearance, panelPhase, cycleDuration, nested, digit);
@@ -5549,7 +5554,7 @@
 
   function escapeHtml(str){ return String(str).replace(/[&<>"']/g, s=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;"}[s])); }
 
-  // Cards are replaced on render; weak keys let old DOM and references be collected.
+  // Render replaces cards or clears their cached children when reusing a fullscreen card.
   const cardUpdateNodes = new WeakMap();
   function getCardUpdateNodes(card){
     let nodes = cardUpdateNodes.get(card);
