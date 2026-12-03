@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
@@ -107,7 +108,7 @@ test('saved credentials are encrypted and the scheduler stores a match without a
       saved.match_at = values[4];
       return { rows: [saved] };
     }
-    if (sql.startsWith('SELECT refresh_ciphertext')) return { rows: [connection] };
+    if (sql.startsWith('SELECT refresh_ciphertext') || sql.startsWith('SELECT read_messages')) return { rows: [connection] };
     if (sql.startsWith('DELETE FROM wheel_gmail_decision_keys')) {
       if (saved?.user_id === values[0] && saved.timer_id === values[1]) saved = undefined;
       return { rows: [] };
@@ -121,7 +122,7 @@ test('saved credentials are encrypted and the scheduler stores a match without a
     if (String(url).endsWith('/profile')) return Response.json({ emailAddress: 'owner@example.test' });
     if (String(url).includes('/messages?')) return Response.json({ messages: [{ id: 'candidate' }] });
     if (String(url).includes('format=metadata')) return Response.json({ internalDate: String(at) });
-    if (String(url).includes('format=full')) return Response.json({ labelIds: ['Label_1'], snippet: 'New game' });
+    if (String(url).includes('format=full')) return Response.json({ labelIds: ['Label_1'], internalDate: String(at), snippet: 'New game' });
     assert.equal(options.headers.Authorization, 'Bearer ' + apiKey);
     openaiCalls++;
     if (String(url).endsWith('/embeddings')) return Response.json({ data: [{ embedding: Array(1536).fill(.01) }] });
@@ -139,7 +140,7 @@ test('saved credentials are encrypted and the scheduler stores a match without a
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(user ? { authorization: user } : {}) },
     body: JSON.stringify(body)
   });
-  const hash = (await import('node:crypto')).createHash('sha256').update(state).digest('hex');
+  const hash = createHash('sha256').update(state).digest('hex');
   assert.equal((await app.request('/api/wheel/callback?code=code&state=' + state, {
     headers: { cookie: '__Host-wheel-oauth=' + hash }
   })).status, 200);
@@ -162,5 +163,22 @@ test('saved credentials are encrypted and the scheduler stores a match without a
   }, 'owner');
   assert.deepEqual(await matches.json(), { earliest: at });
   assert.equal(openaiCalls, 2);
+  const verifier = 'v'.repeat(43);
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const grantResponse = await post('mail-review-grant', { challenge }, 'owner');
+  assert.equal(grantResponse.status, 200);
+  const { grant } = await grantResponse.json();
+  assert.match(grant, /^[\w-]+$/);
+  const review = (proof, origin) => app.request('/api/mail-review/messages', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + grant, Origin: origin },
+    body: JSON.stringify({ verifier: proof })
+  });
+  const site = 'https://mail-review-deck.egga22.chatgpt.site';
+  assert.equal((await review(verifier, 'https://unrelated.example')).status, 403);
+  assert.equal((await review('w'.repeat(43), site)).status, 401);
+  assert.deepEqual(await (await review(verifier, site)).json(), {
+    emails: [{ id: 'gmail:candidate', messageId: '', from: '', subject: '', body: 'New game', at, rating: null }],
+    next: null
+  });
   assert.deepEqual(await (await post('decision-key', { timerId: 'one', apiKey: null }, 'owner')).json(), { configured: false });
 });

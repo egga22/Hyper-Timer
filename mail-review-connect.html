@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect Mail Review to Hyper-Timer</title>
+<link rel="stylesheet" href="style.css">
+<main style="max-width: 36rem; margin: 4rem auto; padding: 1.5rem">
+  <h1>Connect Mail Review</h1>
+  <p>Mail Review can use your existing Hyper-Timer Gmail connection to load message previews from the past three months.</p>
+  <button id="connect" type="button" class="btn">Connect Mail Review</button>
+  <p id="status" role="status"></p>
+  <p><a href="./" target="_blank" rel="noopener">Open Hyper-Timer</a></p>
+</main>
+<script src="cloud-config.js"></script>
+<script src="cloud.js?v=17"></script>
+<script type="module" src="mail-review-connect.mjs"></script>
+</html>

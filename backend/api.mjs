@@ -1,6 +1,6 @@
 import { addWheelReveal } from './wheel-reveal.mjs';
 import { addTimerMcp } from './timer-mcp.mjs';
-import { addWheelGmail } from './wheel-gmail.mjs';
+import { addWheelGmail, MAIL_REVIEW_ORIGIN } from './wheel-gmail.mjs';
 import { addWheelRss } from './wheel-rss.mjs';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -33,12 +33,14 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
   app.use('*', async (c, next) => {
     const origin = c.req.header('origin');
     const consent = c.req.path === '/mcp/oauth/authorize' && origin === mcpOrigin;
-    if (origin && !consent && !origins.includes(origin)) return c.json({ error: 'Origin not allowed' }, 403);
+    const mailReview = c.req.path === '/api/mail-review/messages' && origin === MAIL_REVIEW_ORIGIN;
+    if (origin && !consent && !mailReview && !origins.includes(origin)) return c.json({ error: 'Origin not allowed' }, 403);
     c.header('Cache-Control', 'no-store');
     c.header('X-Content-Type-Options', 'nosniff');
     await next();
   });
-  app.use('*', cors({ origin: origins, allowHeaders: ['Content-Type', 'Authorization', 'If-Match', 'X-Two-Factor-Challenge'],
+  app.use('*', cors({ origin: (origin, c) => origins.includes(origin) ||
+    (c.req.path === '/api/mail-review/messages' && origin === MAIL_REVIEW_ORIGIN) ? origin : null, allowHeaders: ['Content-Type', 'Authorization', 'If-Match', 'X-Two-Factor-Challenge'],
     exposeHeaders: ['set-auth-token', 'X-Two-Factor-Challenge'], allowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS'] }));
   app.use('*', bodyLimit({ maxSize: 20 * 1024 * 1024, onError: c => c.json({ error: 'Account payload too large' }, 413) }));
   app.get('/health', c => c.json({ ok: true, now: Date.now() }));

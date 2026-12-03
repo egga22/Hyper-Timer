@@ -5,6 +5,9 @@ import { parseTriggerDelivery } from '@neon/functions/hono';
 import { createGmailDecisions, decisionEmail, decisionSettings } from './wheel-gmail-decisions.mjs';
 
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
+export const MAIL_REVIEW_ORIGIN = 'https://mail-review-deck.egga22.chatgpt.site';
+const REVIEW_AAD = 'mail-review-gmail-read:v1';
+const REVIEW_HASH = /^[A-Za-z0-9_-]{43}$/;
 const SCOPE = 'https://www.googleapis.com/auth/gmail.metadata';
 const READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -256,6 +259,77 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       prompt: 'consent', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256'
     });
     return c.json({ url: String(url), bind: new URL('/api/wheel/bind', callback).href });
+  });
+
+  app.post('/api/wheel/mail-review-grant', async c => {
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.challenge !== 'string' || !REVIEW_HASH.test(body.challenge)) {
+      return fail(c, 400, 'Invalid Mail Review connection request.');
+    }
+    const userId = c.get('wheelUser');
+    const { rows: [connection] } = await pool.query(
+      'SELECT read_messages, refresh_ciphertext FROM wheel_gmail_connections WHERE user_id = $1', [userId]);
+    if (!connection?.read_messages) return fail(c, 409, 'Enable Gmail message access in Hyper-Timer’s Wheel settings first.');
+    const issuedAt = Date.now();
+    const grant = seal(JSON.stringify({
+      userId, challenge: body.challenge, issuedAt, expiry: issuedAt + 30 * 60_000,
+      gmailConnection: stateHash(connection.refresh_ciphertext)
+    }), decisionKey, REVIEW_AAD);
+    return c.json({ grant: Buffer.from(grant, 'base64').toString('base64url') });
+  });
+
+  app.post('/api/mail-review/messages', async c => {
+    if (!configured || c.req.header('origin') !== MAIL_REVIEW_ORIGIN) return c.body(null, 403);
+    const body = await c.req.json().catch(() => null);
+    if (typeof body?.verifier !== 'string' || !REVIEW_HASH.test(body.verifier) ||
+        (body.page !== undefined && (typeof body.page !== 'string' || body.page.length > 512))) {
+      return fail(c, 400, 'Invalid Mail Review request.');
+    }
+    const grant = c.req.header('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{1,1000})$/)?.[1];
+    let session;
+    try {
+      session = JSON.parse(unseal(grant || '', decisionKey, REVIEW_AAD));
+    } catch { return fail(c, 401, 'Connect to Hyper-Timer again.'); }
+    const challenge = createHash('sha256').update(body.verifier).digest('base64url');
+    if (session.expiry < Date.now() || session.challenge !== challenge || !await userAllowed(session.userId)) {
+      return fail(c, 401, 'Connect to Hyper-Timer again.');
+    }
+    const { rows: [connection] } = await pool.query(
+      'SELECT read_messages, refresh_ciphertext FROM wheel_gmail_connections WHERE user_id = $1', [session.userId]);
+    if (!connection?.read_messages || stateHash(connection.refresh_ciphertext) !== session.gmailConnection) {
+      return fail(c, 401, 'The Gmail connection changed. Connect again.');
+    }
+    try {
+      const access = await messageAccess(unseal(connection.refresh_ciphertext, key, session.userId));
+      const now = session.issuedAt;
+      const start = new Date(now);
+      const day = start.getUTCDate();
+      start.setUTCDate(1);
+      start.setUTCMonth(start.getUTCMonth() - 3);
+      start.setUTCDate(Math.min(day, new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate()));
+      const parameters = new URLSearchParams({
+        q: `after:${Math.floor(+start / 1000) - 1} before:${Math.ceil(now / 1000) + 1}`,
+        maxResults: '50'
+      });
+      if (body.page) parameters.set('pageToken', body.page);
+      const result = await gmail('/messages?' + parameters, access);
+      const messages = result.messages || [];
+      const emails = [];
+      for (let i = 0; i < messages.length; i += 10) {
+        const batch = await Promise.all(messages.slice(i, i + 10).map(async ({ id }) => {
+          const data = await gmail('/messages/' + encodeURIComponent(id) +
+            '?format=full&fields=internalDate,snippet,payload(headers)', access);
+          const header = name => data.payload?.headers?.find(item => item.name.toLowerCase() === name)?.value || '';
+          const at = Number(data.internalDate);
+          return { id: 'gmail:' + id, messageId: header('message-id'), at, from: header('from').slice(0, 400),
+            subject: header('subject').slice(0, 500), body: String(data.snippet || '').slice(0, 2000), rating: null };
+        }));
+        emails.push(...batch.filter(email => email.at >= +start && email.at <= now));
+      }
+      return c.json({ emails, next: result.nextPageToken ?? null });
+    } catch {
+      return fail(c, 502, 'Gmail could not load this page. Try again or reconnect Gmail in Hyper-Timer.');
+    }
   });
 
   async function decisionCredential(userId, timerId) {
