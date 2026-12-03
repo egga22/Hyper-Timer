@@ -48,13 +48,13 @@ export function spinDuration(count, duration, mode) {
 
 // spinTimes is a factory so a long schedule can be checked without retaining
 // every scheduled instant. Per-wheel duration changes the odds for later spins.
-export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode, initialEnd = start) {
+export function planFixedSchedule(forecast, spinTimes, start, minimums, duration, mode, initialEnd = start, maxCount = Number.MAX_SAFE_INTEGER) {
   const first = spinTimes().next();
   if (first.done) throw new Error('Schedule at least one spin before the cutoff.');
   const firstBounds = stackBounds(forecast.spinOdds(start, initialEnd, first.value), minimums);
   const firstCount = firstBounds.single ? 1 : firstBounds.min;
 
-  for (let count = firstCount; count <= firstBounds.max; count++) {
+  for (let count = firstCount; count <= Math.min(firstBounds.max, maxCount); count++) {
     const total = spinDuration(count, duration, mode);
     let previousSpin = null;
     let fits = true;

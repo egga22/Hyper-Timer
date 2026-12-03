@@ -2205,8 +2205,7 @@
       }
       const raw = localStorage.getItem(KEY_TIMERS);
       if (raw){ const data = JSON.parse(raw); if (Array.isArray(data)) timers = data.map(migrateTimer); }
-      const rt = localStorage.getItem(TPL);
-      if (rt){ const data = JSON.parse(rt); if (Array.isArray(data)) templates = data.map(migrateTemplate); }
+      loadTemplatesForAccount();
     } catch(e){ console.warn("load failed", e); }
     displayedTimerBaseline = timerSyncIndex(timers);
     applyPreferencesToState(loadPreferencesForCurrentUser(), { save: false });
@@ -2218,7 +2217,67 @@
     else refreshSmartTimers();
   }
 
-  function saveTemplates(){ localStorage.setItem(TPL, JSON.stringify(templates)); }
+  function templateStorageKey(account) { return syncStorageKey("templates", account); }
+
+  function readStoredTemplates(key) {
+    const data = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(data) ? data.map(migrateTemplate) : [];
+  }
+
+  function loadTemplatesForAccount() {
+    const account = currentUser?.id;
+    templates = [...readStoredTemplates(TPL), ...(account ? readStoredTemplates(templateStorageKey(account)) : [])];
+  }
+
+  function saveTemplates() {
+    const account = currentUser?.id;
+    if (!account) {
+      localStorage.setItem(TPL, JSON.stringify(templates));
+      return;
+    }
+    const localIds = new Set(readStoredTemplates(TPL).map(template => template.id));
+    localStorage.setItem(TPL, JSON.stringify(templates.filter(template => localIds.has(template.id))));
+    localStorage.setItem(templateStorageKey(account), JSON.stringify(templates.filter(template => !localIds.has(template.id))));
+    queuedTimerSync = true;
+    void syncTimers();
+  }
+
+  async function syncTemplates(account, remote, stillSignedIn) {
+    if (!Array.isArray(remote.templates)) return;
+    const key = templateStorageKey(account);
+    const baseKey = syncStorageKey("templateBase", account);
+    const savedBase = JSON.parse(localStorage.getItem(baseKey) || "[]");
+    const baseline = new Map(savedBase);
+    const local = readStoredTemplates(key);
+    const cloudTemplates = remote.templates.map(migrateTemplate);
+    const merge = mergeTimerChanges(baseline, local, cloudTemplates);
+    const ids = list => list.map(template => String(template.id));
+    const cloudOrder = ids(cloudTemplates);
+    const localOrder = ids(local);
+    const reorder = JSON.stringify([...baseline.keys()]) === JSON.stringify(cloudOrder)
+      && JSON.stringify(localOrder) !== JSON.stringify(cloudOrder);
+    const merged = reorder
+      ? [...merge.timers].sort((left, right) => localOrder.indexOf(String(left.id)) - localOrder.indexOf(String(right.id)))
+      : merge.timers;
+    if (merge.conflict) localStorage.setItem(syncStorageKey("templateRecovery", account), JSON.stringify(local));
+    if (merge.changed || (reorder && JSON.stringify(ids(merged)) !== JSON.stringify(cloudOrder))) {
+      await cloud.patch({ templates: merged }, remote.revision);
+      if (!stillSignedIn()) return;
+    }
+    localStorage.setItem(baseKey, JSON.stringify([...timerSyncIndex(merged)]));
+    const newest = readStoredTemplates(key);
+    const editedDuringSave = JSON.stringify(newest) !== JSON.stringify(local);
+    if (editedDuringSave) {
+      // The next sync reconciles edits made while this save was in flight.
+      queuedTimerSync = true;
+      const next = mergeTimerChanges(timerSyncIndex(local), newest, merged);
+      localStorage.setItem(key, JSON.stringify(next.timers));
+    } else {
+      localStorage.setItem(key, JSON.stringify(merged));
+    }
+    loadTemplatesForAccount();
+    if ($("#templateLibrary").open && !editor.open) openTemplateMenu();
+  }
 
   function migrateTimer(t){
     const out = {...t};
@@ -2940,6 +2999,7 @@
   function openTemplateMenu(){
     templateMenu.innerHTML="";
     if (!templates.length) templateMenu.textContent = "No templates yet.";
+    const localIds = currentUser ? new Set(readStoredTemplates(TPL).map(template => template.id)) : new Set();
     templates.forEach((tpl, index)=>{
       const row=document.createElement("div"); row.className="template-item";
       const meta=`<div class='note'>${escapeHtml(tpl.style || tpl.fields?.f_style || "Custom")} • ${escapeHtml(tpl.units || tpl.fields?.f_units || "Optional fields")} • ${(tpl.triggers?.length||0)} trig</div>`;
@@ -2955,6 +3015,18 @@
         row.title = "Wheel templates require Owner or Beta Tester access.";
       }
       row.querySelector("[data-act='del']").addEventListener("click", (e)=>{ e.stopPropagation(); if(confirm("Delete template '"+tpl.name+"'?")){ templates = templates.filter(x=>x.id!==tpl.id); saveTemplates(); openTemplateMenu(); } });
+      if (localIds.has(tpl.id)) {
+        const syncCopy = Object.assign(document.createElement("button"), {
+          type: "button", className: "btn", textContent: "Sync copy"
+        });
+        syncCopy.addEventListener("click", () => {
+          if (!currentUser) return;
+          templates.push({ ...structuredClone(tpl), id: uid("tpl_"), name: tpl.name + " copy" });
+          saveTemplates();
+          openTemplateMenu();
+        });
+        row.querySelector("[data-act='del']").before(syncCopy);
+      }
       row.dataset.templateId = tpl.id;
       const handle = Object.assign(document.createElement("button"), { type: "button",
         className: "btn template-drag", textContent: "⠿" });
@@ -3485,6 +3557,7 @@
   }
 
   async function saveOptionalTemplate(update) {
+    if (update && !templateStillCurrent()) return;
     const included = new Set($$("#templateFieldList input:checked").map(input => input.value));
     const fields = {};
     for (const [key, input] of templateValueFields) {
@@ -3758,7 +3831,7 @@
       $("#settingsAgentUrl").value = url;
       keyList.replaceChildren(...keys.map(key => {
         const row = document.createElement("p");
-        const permission = key.scope === "timers:write" ? "View and edit" : "View only";
+        const permission = key.scope === "timers:write" ? "Manage timers and templates" : "View only";
         row.append(`${key.label} · ${permission} · Expires ${new Date(key.expiresAt).toLocaleDateString()} `);
         const revoke = document.createElement("button");
         revoke.className = "btn";
@@ -3966,6 +4039,7 @@
     timerSyncEpoch++;
     currentUser = { id: user._id, email: user.email, role: extractRoleFromRecord(user),
       agentConnections: user.agentConnections === true };
+    loadTemplatesForAccount();
     localStorage.removeItem(syncStorageKey("base", currentUser.id));
     localStorage.setItem("hyperTimer_sync_boardAccount", currentUser.id);
     cloudAccountMissing = false;
@@ -4111,6 +4185,7 @@
         }
       }
       currentUser = null;
+      loadTemplatesForAccount();
       localStorage.removeItem("hyperTimer_sync_boardAccount");
       verifiedTimerBoard = false;
       queuedTimerSync = false;
@@ -4152,6 +4227,8 @@
       cloudAccountMissing = false;
       if (!stillSignedIn()) return;
       const remote = await fetchAccount();
+      if (!stillSignedIn()) return;
+      await syncTemplates(account, remote, stillSignedIn);
       if (!stillSignedIn()) return;
       if (!Array.isArray(remote.timers)) throw new Error("Invalid cloud timer list.");
       const cloudTimers = remote.timers.map(migrateTimer);
@@ -4266,7 +4343,18 @@
   }
   // --- END: Authentication and Sync Functions ---
 
+  function templateStillCurrent() {
+    const source = editorSourceTemplate;
+    if (!source?.id || templates.some(template => template.id === source.id &&
+      timerSyncIndex([template]).get(String(template.id)) === timerSyncIndex([source]).get(String(source.id)))) return true;
+    const status = $("#templateEditorStatus");
+    status.hidden = false;
+    status.textContent = "This template changed during editing. Reopen it to edit the latest version.";
+    return false;
+  }
+
   async function saveEditorTemplate(update = false) {
+    if (update && !templateStillCurrent()) return;
     if (editingTemplate && (!editorSourceTemplate.id || editorSourceTemplate.fields ||
       $$("#templateFieldList input").some(input => input.checked !== input.defaultChecked))) return saveOptionalTemplate(update);
     const isWheel = f.style.value === "wheel";
@@ -5915,8 +6003,8 @@
     const next = [...templates];
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
-    localStorage.setItem(TPL, JSON.stringify(next));
     templates = next;
+    saveTemplates();
     openTemplateMenu();
     [...templateMenu.children].find(row => row.dataset.templateId === id)?.querySelector(".template-drag")?.focus();
   }

@@ -309,11 +309,18 @@ export function addWheelRss(app, { auth, readFeed = fetchFeed, verify = verifyEn
   }
   app.post('/api/wheel/rss/:action', limit, handleFeed);
   app.post('/api/wheel/rss/v2/:action', limit, handleFeed);
-  return async ({ url: value, title = '' }) => {
-    const url = feedUrl(value);
-    const { entries } = await snapshot(url, true).catch(() => {
-      throw new Error('Could not read the feed at ' + url.hostname + '. Check the URL and try again.');
-    });
-    return { url: url.href, title, baseline: entries.map(entry => entry.id) };
+  return async ({ url: value, title = '', sources, rules, ai }) => {
+    const urls = [...new Set([value, ...(sources ?? [])].map(input => feedUrl(input).href))];
+    const [url, ...additional] = urls;
+    const settings = { url, title, sources: additional.length ? additional : undefined, rules, ai };
+    readRules(settings);
+    const baseline = await Promise.all(urls.map(async (href, index) => {
+      const feed = new URL(href);
+      const { entries } = await snapshot(feed, true).catch(() => {
+        throw new Error('Could not read the feed at ' + feed.hostname + '. Check the URL and try again.');
+      });
+      return entries.map(entry => index === 0 ? entry.id : createHash('sha256').update(href + '\n' + entry.id).digest('hex'));
+    }));
+    return { ...settings, baseline: baseline.flat() };
   };
 }

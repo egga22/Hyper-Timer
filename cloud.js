@@ -63,10 +63,13 @@
       return result.revision !== revision;
     },
     async account() { const data = await request('/account'); revision = data.revision; return data; },
-    patch(body) {
+    patch(body, expectedRevision) {
+      const session = localStorage.getItem(TOKEN_KEY);
       const operation = writes.then(async () => {
-        if (!revision) throw new Error('Sync before saving to the cloud.');
-        const data = await request('/account', { method: 'PATCH', body, headers: { 'If-Match': revision } });
+        if (session !== localStorage.getItem(TOKEN_KEY)) throw new Error('Account changed during sync.');
+        const match = expectedRevision ?? revision;
+        if (!match) throw new Error('Sync before saving to the cloud.');
+        const data = await request('/account', { method: 'PATCH', body, headers: { 'If-Match': match } });
         revision = data.revision;
         return data;
       });
