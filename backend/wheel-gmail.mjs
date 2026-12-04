@@ -381,8 +381,8 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
   }
 
   async function scanDecision({ body, userId, connection, credential }) {
-    const { timerId, label, since, cutoff, decision } = body;
-    const trigger = triggerHash(connection, body);
+    const { timerId, label, since, cutoff, decision, continuedSince = since } = body;
+    const trigger = triggerHash(connection, { ...body, since: continuedSince });
     if (credential.match_trigger === trigger && credential.match_at != null) return Number(credential.match_at);
     const scope = [userId, connection.gmail_address, timerId, label];
     const examples = await examplesFor(scope);
@@ -390,8 +390,8 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     const apiKey = unseal(credential.ciphertext, decisionKey, decisionContext(userId, timerId));
     const access = await messageAccess(unseal(connection.refresh_ciphertext, key, userId));
     const through = Math.min(cutoff, Date.now());
-    if (through < since) return null;
-    const query = `after:${Math.floor(since / 1000) - 1} before:${Math.ceil(through / 1000) + 1}`;
+    if (through < continuedSince) return null;
+    const query = `after:${Math.floor(continuedSince / 1000) - 1} before:${Math.ceil(through / 1000) + 1}`;
     const candidates = [];
     let page;
     do {
@@ -403,7 +403,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
         const batch = await Promise.all(messages.slice(index, index + 10).map(async message => ({
           id: message.id, at: await metadata(access, message)
         })));
-        candidates.push(...batch.filter(({ at }) => at >= since && at <= through));
+        candidates.push(...batch.filter(({ at }) => at >= continuedSince && at <= through));
       }
       page = result.nextPageToken;
     } while (page);
@@ -449,7 +449,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
   });
 
   async function decisionAction(c, { action, body, userId, connection, refresh }) {
-    const { timerId, label, decision, messageId, interesting, since, cutoff } = body;
+    const { timerId, label, decision, messageId, interesting, since, cutoff, continuedSince = since } = body;
     if (!validTimerId(timerId)) {
       return fail(c, 400, 'Choose a Wheel timer.');
     }
@@ -460,7 +460,8 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     const classify = action === 'matches' || action === 'decision-test';
     if (classify && !decisionSettings(decision)) return fail(c, 400, 'Enter a decision model and criteria.');
     if (action === 'matches' &&
-        (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(cutoff) || cutoff < since)) {
+        (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(cutoff) ||
+          !Number.isSafeInteger(continuedSince) || continuedSince < since || cutoff < continuedSince)) {
       return fail(c, 400, 'Invalid timer start or cutoff.');
     }
     if ((action === 'decision-rate' || action === 'decision-test') &&

@@ -24,8 +24,14 @@ export function addWheelReveal(app, { pool, auth }) {
       return c.json({ error: 'Marble Race is available to the owner.' }, 403);
     }
     const { startedAt: since, cutoff, rss, label, gmailDecision } = wheel;
+    const { continuedSince = since, rssSeen } = body;
+    if (!Number.isSafeInteger(continuedSince) || continuedSince < since || continuedSince > Math.min(at, cutoff)) {
+      return c.json({ error: 'Invalid Wheel trigger window' }, 400);
+    }
     if (!rss && !isWheelRole(board.role_original)) return c.json({ error: 'Gmail Wheel access required' }, 403);
-    const trigger = createHash('sha256').update(JSON.stringify(gmailDecision ? [since, cutoff, label, rss, gmailDecision] : [since, cutoff, label, rss])).digest('hex');
+    const triggerSettings = gmailDecision ? [continuedSince, cutoff, label, rss, gmailDecision] : [continuedSince, cutoff, label, rss];
+    if (rssSeen?.length) triggerSettings.push(rssSeen);
+    const trigger = createHash('sha256').update(JSON.stringify(triggerSettings)).digest('hex');
     if (board.reveal?.at === at && board.reveal.trigger === trigger) return c.json({ reveal: board.reveal });
     if (body.readOnly === true) return c.json({ reveal: null });
     const schedule = { ...wheel, week: parseWeeklyRules(wheel.schedule) };
@@ -42,12 +48,13 @@ export function addWheelReveal(app, { pool, auth }) {
     const request = new Request(new URL('/api/wheel/' + action, c.req.url), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: c.req.header('Authorization') || '' },
-      body: JSON.stringify(rss ? { ...rss, since, cutoff, apiKey: body.apiKey } : gmailDecision ? { label: gmailDecision.label, since, cutoff, decision: gmailDecision, timerId: id }
-        : { label, since, cutoff })
+      body: JSON.stringify(rss ? { ...rss, since: continuedSince, cutoff, rssSeen, apiKey: body.apiKey }
+        : gmailDecision ? { label: gmailDecision.label, since, continuedSince, cutoff, decision: gmailDecision, timerId: id }
+        : { label, since: continuedSince, cutoff })
     });
     const response = await app.fetch(request);
     if (!response.ok) return c.json(await response.json(), response.status);
-    const { earliest } = await response.json();
+    const { earliest, matchId = null } = await response.json();
 
     // A single row update picks one result and timestamp across concurrent devices.
     // Keep just the most recent reveal per timer to bound storage.
@@ -57,13 +64,13 @@ export function addWheelReveal(app, { pool, auth }) {
           WHEN payload->'wheelReveal'->$2::text->>'trigger' = $4
             AND (payload->'wheelReveal'->$2::text->>'at')::bigint >= $3::bigint
             THEN payload->'wheelReveal'->$2::text
-          ELSE jsonb_build_object('at', $3::bigint, 'trigger', $4::text, 'earliest', $5::bigint,
+          ELSE jsonb_build_object('at', $3::bigint, 'trigger', $4::text, 'earliest', $5::bigint, 'matchId', $8::text,
             'revealAt', floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint + $6::int)
         END))
       WHERE user_id = $1
         AND (payload->'timers') @> jsonb_build_array(jsonb_build_object('id', $2::text, 'style', 'wheel', 'wheel', $7::jsonb))
       RETURNING payload->'wheelReveal'->$2::text AS reveal`,
-    [userId, id, at, trigger, earliest, DELIVERY_WINDOW_MS, JSON.stringify(wheel)]);
+    [userId, id, at, trigger, earliest, DELIVERY_WINDOW_MS, JSON.stringify(wheel), matchId]);
     if (saved?.reveal?.at !== at) return c.json({ error: 'Wheel schedule changed. Sync the board and retry.' }, 409);
     return c.json({ reveal: saved.reveal });
   });

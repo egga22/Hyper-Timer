@@ -15,7 +15,7 @@ test('Wheel reveal shares the winning result and timestamp across devices', asyn
     if (id !== 'wheel') return { rows: [] };
     if (sql.startsWith('SELECT')) return { rows: [{ wheel, role_original: 'Owner', reveal: record }] };
     assert.equal(buffer, 600);
-    record ??= { at: spin, trigger, earliest, revealAt: Date.now() + buffer };
+    if (record?.trigger !== trigger) record = { at: spin, trigger, earliest, revealAt: Date.now() + buffer };
     return { rows: [{ reveal: record }] };
   } };
   const app = new Hono();
@@ -23,7 +23,8 @@ test('Wheel reveal shares the winning result and timestamp across devices', asyn
   let checks = 0;
   app.post('/api/wheel/matches', async c => {
     assert.equal(c.req.header('Authorization'), 'Bearer session');
-    assert.deepEqual(await c.req.json(), { label: wheel.label, since: wheel.startedAt, cutoff: wheel.cutoff });
+    const since = checks < 2 ? wheel.startedAt : at - 50;
+    assert.deepEqual(await c.req.json(), { label: wheel.label, since, cutoff: wheel.cutoff });
     const check = checks++;
     if (check === 0) await new Promise(resolve => setTimeout(resolve, 25));
     return c.json({ earliest: check === 0 ? at : null });
@@ -40,4 +41,8 @@ test('Wheel reveal shares the winning result and timestamp across devices', asyn
   assert.equal(record.earliest, null);
   assert.deepEqual(await (await send({ readOnly: true })).json(), { reveal: record });
   assert.equal(checks, 2);
+  assert.equal((await send({ continuedSince: wheel.startedAt - 1 })).status, 400);
+  assert.deepEqual(await (await send({ continuedSince: at - 50, readOnly: true })).json(), { reveal: null });
+  assert.equal((await send({ continuedSince: at - 50 })).status, 200);
+  assert.equal(checks, 3);
 });
