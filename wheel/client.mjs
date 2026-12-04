@@ -1253,7 +1253,7 @@ function countdownTime(ms) {
   return days ? `${days}d ${clock}` : clock;
 }
 
-export function attachWheel(card, onContinue, marble) {
+export function attachWheel(card, onExpiredContinue, marble) {
   const display = document.createElement('div');
   display.className = 'wheel-display';
   const stack = document.createElement('div');
@@ -1284,12 +1284,12 @@ export function attachWheel(card, onContinue, marble) {
   continuation.className = 'btn';
   continuation.type = 'button';
   continuation.textContent = 'Continue';
-  continuation.onclick = onContinue;
+  continuation.hidden = true;
   details.append(odds, countdown, progress, status, speed, continuation);
   display.append(stack, details);
   card.append(display);
   observeWheelLayout(card, display, stack, details);
-  views.set(card, { stack, chance, countdown, progress, status, speed, continuation });
+  views.set(card, { stack, chance, countdown, progress, status, speed, continuation, onExpiredContinue });
 }
 
 const playbackAccounts = new Map();
@@ -1497,6 +1497,8 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   const finalSpin = state.terminal === 'confirmed' && !timer.wheel.marble
     ? state.queue.at(-1) ?? state.lastEntry
     : null;
+  const finalAcknowledged = finalSpin && !queued && state.acknowledgedAt === finalSpin.at;
+  const awaitingContinue = finalSpin?.confirmed && !queued && !finalAcknowledged;
   const finalCaption = queued ? 'Final spin queued' : 'Trigger confirmed';
   const status = run.error || (state.paused
     ? `Playback paused · ${queued} queued`
@@ -1507,13 +1509,20 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   for (const view of active) {
     if ((!run.playing?.config?.marble || state.paused) && view.status.textContent !== status) view.status.textContent = status;
     view.speed.hidden = queued < 2;
-    view.continuation.hidden = state.terminal !== 'expired' || !!queued;
+    view.continuation.hidden = !(awaitingContinue || (state.terminal === 'expired' && !queued));
+    if (!view.continuation.hidden) {
+      view.continuation.onclick = awaitingContinue ? () => {
+        if (run.stored !== state || state.queue.length || state.lastEntry !== finalSpin) return;
+        state.acknowledgedAt = finalSpin.at;
+        saveRun(run);
+      } : view.onExpiredContinue;
+    }
     const waiting = scheduledCountdown && !queued;
     const style = timer.wheel.countdown || 'bar';
     const racing = !!run.playing?.config?.marble;
     const showCountdown = (scheduledCountdown || finalSpin) && !racing;
     view.countdown.hidden = !showCountdown;
-    view.progress.hidden = !showCountdown || style === 'none';
+    view.progress.hidden = !showCountdown || style === 'none' || finalAcknowledged;
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
