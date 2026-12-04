@@ -290,6 +290,8 @@ const assert = require('node:assert/strict');
     // The completed subanimation remains visible while the final result awaits playback.
     await countdown.filter({ hasText: 'Final spin queued' }).waitFor();
     await bar.waitFor();
+    const continueWheel = page.locator('.card[data-display-style="wheel"]').getByRole('button', { name: 'Continue', exact: true });
+    await continueWheel.waitFor({ state: 'hidden' });
     await page.waitForFunction(landed => [...document.querySelectorAll('.card[data-display-style=wheel] .wheel-dial')]
       .some((node, i) => node.transform.baseVal.getItem(0).angle !== landed[i]), landed);
     await pause.click();
@@ -314,6 +316,15 @@ const assert = require('node:assert/strict');
     await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
     await countdown.filter({ hasText: 'Trigger confirmed' }).waitFor();
     await bar.waitFor();
+    await continueWheel.waitFor();
+    await page.reload();
+    await continueWheel.click();
+    await continueWheel.waitFor({ state: 'hidden' });
+    await bar.waitFor({ state: 'hidden' });
+    await page.reload();
+    await countdown.filter({ hasText: 'Trigger confirmed' }).waitFor();
+    await continueWheel.waitFor({ state: 'hidden' });
+    await bar.waitFor({ state: 'hidden' });
     await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
