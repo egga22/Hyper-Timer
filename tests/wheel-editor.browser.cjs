@@ -205,10 +205,10 @@ const assert = require('node:assert/strict');
     await countdown.filter({ hasText: /^Next spin in / }).waitFor();
     assert.match(await countdown.textContent(), /^Next spin in \d+:\d+:\d+$/);
     assert.ok(await page.locator('.wheel-odds').evaluate(odds => {
-      const label = document.createRange();
-      label.selectNode(odds.firstChild);
-      const value = odds.querySelector('.wheel-percentage > span');
-      return Math.abs(value.getBoundingClientRect().left - label.getBoundingClientRect().right) < 8;
+      const value = odds.querySelector('.wheel-percentage');
+      const text = document.createRange();
+      text.selectNodeContents(value.firstChild);
+      return Math.abs(value.getBoundingClientRect().width - text.getBoundingClientRect().width) < 2;
     }));
     const bar = page.locator('.card[data-display-style="wheel"] .wheel-progress');
     assert.equal((await bar.boundingBox()).height, 16);
