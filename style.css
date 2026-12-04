@@ -332,7 +332,8 @@ button.pill{background:transparent; cursor:pointer}
 .wheel-display .wheel-stack { width: 100%; grid-template-columns: repeat(var(--wheel-columns, 1), var(--wheel-size, 0px)); justify-content: center; }
 .wheel-display .wheel-stack svg { height: auto; max-height: none; }
 .wheel-odds { font-size: clamp(1.15rem, 3.5vw, 2.5rem); font-weight: 800; }
-.wheel-odds:has(.fixed-percentage > :empty) { display: none; }
+.wheel-percentage { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wheel-odds:has(.wheel-percentage > :empty) { display: none; }
 .wheel-countdown { font-size: clamp(1rem, 2.8vw, 1.75rem); font-weight: 700; font-variant-numeric: tabular-nums; }
 .wheel-progress { display: block; width: min(100%, 34rem); height: clamp(64px, 12vh, 112px); }
 .wheel-progress:is([data-style="bar"], [data-style="color"]) { height: 16px; border-radius: 8px; }

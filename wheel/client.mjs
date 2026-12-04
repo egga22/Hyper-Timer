@@ -1081,6 +1081,10 @@ function getRun(timer, user) {
     state.motionKey = motionKey;
   }
   state.scheduleKey = scheduleKey;
+  if (!config.marble && state.terminal === 'confirmed' && !state.queue.length &&
+      state.lastEntry && state.acknowledgedAt === state.lastEntry.at) {
+    resumeConfirmedWheel(state);
+  }
   saveRun(run);
   run.nextAt = spinTimes(run.schedule, Math.max(config.nextAt - 1, state.lastAt)).next().value;
   run.source = original;
@@ -1092,8 +1096,21 @@ function saveRun(run) {
   catch { run.error = 'Browser storage is full. Keep Hyper Timer open to retain this queue.'; }
 }
 
+function resumeConfirmedWheel(state) {
+  state.continuedSince = (state.matchAt ?? state.lastEntry.at) + 1;
+  if (state.rssMatchId) {
+    state.rssSeen = [...(state.rssSeen ?? []), state.rssMatchId].slice(-5000);
+  }
+  delete state.rssMatchId;
+  delete state.rssMatchAt;
+  delete state.matchAt;
+  delete state.terminal;
+  delete state.acknowledgedAt;
+}
+
 async function coordinatedReveal(run, at) {
-  const request = { id: String(run.timerId), at };
+  const { continuedSince, rssSeen } = run.stored;
+  const request = { id: String(run.timerId), at, continuedSince, rssSeen };
   const stopped = new AbortController();
   const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]);
   async function follow() {
@@ -1128,30 +1145,45 @@ async function collectDue(run, now) {
   const liveAt = !document.hidden && !run.stored.paused && !run.stored.queue.length &&
     now < run.nextAt + config.total ? run.nextAt : null;
   try {
-    const range = { since: config.startedAt, cutoff: config.cutoff };
+    const { continuedSince, rssSeen } = run.stored;
+    const since = continuedSince ?? config.startedAt;
+    const range = { since, cutoff: config.cutoff };
+    const canMatch = !config.marble?.test && since <= config.cutoff;
     let earliest = run.stored.matchAt ?? run.stored.rssMatchAt ?? null;
+    let matchId = run.stored.rssMatchId;
     let revealAt = liveAt;
-    if (!config.marble?.test && liveAt !== null && run.stored.matchAt === undefined) {
+    if (canMatch && liveAt !== null && run.stored.matchAt === undefined) {
       try {
-        ({ earliest, revealAt } = await coordinatedReveal(run, liveAt));
+        ({ earliest, revealAt, matchId } = await coordinatedReveal(run, liveAt));
+        // An older reveal service may still return the trigger we already consumed.
+        if (earliest !== null && earliest < since) {
+          earliest = null;
+          matchId = undefined;
+          revealAt = liveAt;
+        }
       } catch (error) {
         if (error.status !== 404) throw error;
       }
     }
-    if (!config.marble?.test && revealAt === liveAt && config.rss && earliest === null) {
-      ({ earliest } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range,
+    if (canMatch && revealAt === liveAt && config.rss && earliest === null) {
+      ({ earliest, matchId } = await wheelRequest(rssAction('matches', config.rss), { ...config.rss, ...range, rssSeen,
         apiKey: config.rss.ai ? rssKeys.get(run.user) : undefined }));
-    } else if (!config.marble?.test && revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
+    } else if (canMatch && revealAt === liveAt && !config.rss && run.stored.matchAt === undefined) {
       const request = { label: config.label, ...range };
       if (config.gmailDecision) Object.assign(request, {
-        label: config.gmailDecision.label, decision: config.gmailDecision, timerId: String(run.timerId)
+        label: config.gmailDecision.label, decision: config.gmailDecision, timerId: String(run.timerId),
+        since: config.startedAt, continuedSince
       });
       ({ earliest } = await wheelRequest('matches', request));
     }
+    if (earliest !== null && earliest < since) earliest = null;
     if (run.config !== config) return;
     run.error = '';
     const state = run.stored;
-    if (config.rss && earliest !== null) state.rssMatchAt = earliest;
+    if (config.rss && earliest !== null) {
+      state.rssMatchAt = earliest;
+      state.rssMatchId = matchId;
+    }
     // Queue a bounded number at a time so restoring an old timer cannot block
     // the browser while processing a long run of near-continuous spins.
     let processed = 0;
@@ -1263,9 +1295,7 @@ export function attachWheel(card, onExpiredContinue, marble) {
   const odds = document.createElement('div');
   odds.className = 'wheel-odds';
   const chanceSlot = document.createElement('span');
-  chanceSlot.className = 'fixed-percentage';
-  // Five significant digits use the most space just above the exponential cutoff.
-  chanceSlot.dataset.widthSample = '0.0000010000%';
+  chanceSlot.className = 'wheel-percentage';
   const chance = document.createElement('span');
   chanceSlot.append(chance);
   odds.append(marble?.test ? 'Test chance this run ' : marble ? 'Forecast chance this run ' : 'Chance this spin ', chanceSlot);
@@ -1497,8 +1527,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   const finalSpin = state.terminal === 'confirmed' && !timer.wheel.marble
     ? state.queue.at(-1) ?? state.lastEntry
     : null;
-  const finalAcknowledged = finalSpin && !queued && state.acknowledgedAt === finalSpin.at;
-  const awaitingContinue = finalSpin?.confirmed && !queued && !finalAcknowledged;
+  const awaitingContinue = finalSpin?.confirmed && !queued;
   const finalCaption = queued ? 'Final spin queued' : 'Trigger confirmed';
   const status = run.error || (state.paused
     ? `Playback paused · ${queued} queued`
@@ -1512,8 +1541,8 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     view.continuation.hidden = !(awaitingContinue || (state.terminal === 'expired' && !queued));
     if (!view.continuation.hidden) {
       view.continuation.onclick = awaitingContinue ? () => {
-        if (run.stored !== state || state.queue.length || state.lastEntry !== finalSpin) return;
-        state.acknowledgedAt = finalSpin.at;
+        if (run.stored !== state || state.terminal !== 'confirmed' || state.lastEntry !== finalSpin) return;
+        resumeConfirmedWheel(state);
         saveRun(run);
       } : view.onExpiredContinue;
     }
@@ -1522,7 +1551,7 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     const racing = !!run.playing?.config?.marble;
     const showCountdown = (scheduledCountdown || finalSpin) && !racing;
     view.countdown.hidden = !showCountdown;
-    view.progress.hidden = !showCountdown || style === 'none' || finalAcknowledged;
+    view.progress.hidden = !showCountdown || style === 'none';
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];

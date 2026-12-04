@@ -89,7 +89,7 @@ const assert = require('node:assert/strict');
           return route.fulfill({ json: { earliest: body.since + 1 }, headers });
         }
         if (url.pathname === '/api/wheel/reveal') {
-          const { id, at, readOnly, apiKey } = route.request().postDataJSON();
+          const { id, at, readOnly, apiKey, continuedSince } = route.request().postDataJSON();
           if (id === 'cadence-regression') return route.fulfill({ status: 404, json: {}, headers });
           const key = JSON.stringify([id, at]);
           if (readOnly) return route.fulfill({ json: { reveal: reveals.get(key) ?? null }, headers });
@@ -100,7 +100,8 @@ const assert = require('node:assert/strict');
               const path = rss.sources || rss.rules || rss.ai ? '/api/wheel/rss/v2/matches' : '/api/wheel/rss/matches';
               rssCalls.push({ action: 'matches', path, ...rss, since, cutoff, apiKey });
             } else matcherCalls.push({ label });
-            reveals.set(key, { at, earliest: rss ? since + 1 : nextAt + interval + 1, revealAt: Date.now() + 600 });
+            const match = rss ? since + 1 : nextAt + interval + 1;
+            reveals.set(key, { at, earliest: match >= (continuedSince ?? since) ? match : null, revealAt: Date.now() + 600 });
           }
           return route.fulfill({ json: { reveal: reveals.get(key) }, headers });
         }
@@ -114,7 +115,8 @@ const assert = require('node:assert/strict');
           matcherCalls.push(body);
           if (route.request().frame().page() !== page) await new Promise(resolve => setTimeout(resolve, 350));
           const { nextAt, interval } = timers[0].wheel;
-          return route.fulfill({ json: { earliest: nextAt + interval + 1 }, headers });
+          const match = nextAt + interval + 1;
+          return route.fulfill({ json: { earliest: match >= body.since ? match : null }, headers });
         }
       }
       const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
@@ -202,6 +204,12 @@ const assert = require('node:assert/strict');
     const countdown = page.locator('.card[data-display-style="wheel"] .wheel-countdown');
     await countdown.filter({ hasText: /^Next spin in / }).waitFor();
     assert.match(await countdown.textContent(), /^Next spin in \d+:\d+:\d+$/);
+    assert.ok(await page.locator('.wheel-odds').evaluate(odds => {
+      const value = odds.querySelector('.wheel-percentage');
+      const text = document.createRange();
+      text.selectNodeContents(value.firstChild);
+      return Math.abs(value.getBoundingClientRect().width - text.getBoundingClientRect().width) < 2;
+    }));
     const bar = page.locator('.card[data-display-style="wheel"] .wheel-progress');
     assert.equal((await bar.boundingBox()).height, 16);
     assert.ok(await bar.evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3] > 0));
@@ -320,11 +328,17 @@ const assert = require('node:assert/strict');
     await page.reload();
     await continueWheel.click();
     await continueWheel.waitFor({ state: 'hidden' });
-    await bar.waitFor({ state: 'hidden' });
+    await countdown.filter({ hasText: /^Next spin in / }).waitFor();
+    await bar.waitFor();
+    assert.equal(await page.evaluate(() => window.readWheelRun().terminal), undefined);
     await page.reload();
-    await countdown.filter({ hasText: 'Trigger confirmed' }).waitFor();
+    await countdown.filter({ hasText: /^Next spin in / }).waitFor();
     await continueWheel.waitFor({ state: 'hidden' });
-    await bar.waitFor({ state: 'hidden' });
+    await bar.waitFor();
+    await page.waitForFunction(at => {
+      const run = window.readWheelRun();
+      return run?.lastEntry?.at > at && run.lastEntry.confirmed === false;
+    }, firstAt + 2 * timers[0].wheel.interval);
     await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
@@ -604,7 +618,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=32');
+      const wheel = await import('/wheel/client.mjs?v=33');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -638,7 +652,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
     const cadence = await page.evaluate(async timer => {
-      const wheel = await import('/wheel/client.mjs?v=32');
+      const wheel = await import('/wheel/client.mjs?v=33');
       const editor = wheel.setupEditor();
       const user = 'cadence-regression';
       const anchor = Date.now() - 11_000;
@@ -702,7 +716,7 @@ const assert = require('node:assert/strict');
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
     const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=32');
+      const wheel = await import('/wheel/client.mjs?v=33');
       const editor = wheel.setupEditor();
       const user = 'gmail-regression';
       const timerA = { ...source, id: 'gmail-a' };

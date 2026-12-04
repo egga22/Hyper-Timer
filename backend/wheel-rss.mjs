@@ -132,14 +132,20 @@ export function parseFeed(xml) {
 }
 
 export function matchFeed(entries, baseline, title, since, observedAt, cutoff) {
+  return findFeedMatch(entries, baseline, title, since, observedAt, cutoff)?.earliest ?? null;
+}
+
+function findFeedMatch(entries, baseline, title, since, observedAt, cutoff) {
   const known = new Set(baseline);
-  let earliest = Infinity;
+  let match = null;
   for (const entry of entries) {
     const at = entry.at ?? observedAt;
     if (!known.has(entry.id) && entry.title.toLowerCase().includes(title) &&
-        at >= since && at <= Math.min(observedAt, cutoff)) earliest = Math.min(earliest, at);
+        at >= since && at <= Math.min(observedAt, cutoff) && (!match || at < match.earliest)) {
+      match = { earliest: at, matchId: entry.at == null ? entry.id : undefined };
+    }
   }
-  return Number.isFinite(earliest) ? earliest : null;
+  return match;
 }
 
 function readRules(body) {
@@ -259,8 +265,10 @@ export function addWheelRss(app, { auth, readFeed = fetchFeed, verify = verifyEn
       urls = [...new Set([body.url, ...sources].map(value => feedUrl(value).href))].map(value => new URL(value));
       matchesRules = readRules(body);
     } catch (error) { return c.json({ error: error.message }, 400); }
+    const rssSeen = body.rssSeen ?? [];
     if (action === 'matches' && (!Array.isArray(body.baseline) || body.baseline.length > MAX_ENTRIES * urls.length ||
         !body.baseline.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) ||
+        !Array.isArray(rssSeen) || rssSeen.length > 5000 || !rssSeen.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) ||
         !Number.isSafeInteger(body.since) || !Number.isSafeInteger(body.cutoff))) {
       return c.json({ error: 'Invalid feed tracking settings. Edit and save the timer to set up its feed again.' }, 400);
     }
@@ -280,12 +288,12 @@ export function addWheelRss(app, { auth, readFeed = fetchFeed, verify = verifyEn
     const entries = feeds.flat();
     if (action === 'validate') return c.json({ baseline: entries.map(entry => entry.id) });
     if (action === 'matches' && !body.rules && !body.ai && urls.length === 1) {
-      return c.json({ earliest: matchFeed(entries, body.baseline, body.title.trim().toLowerCase(),
-        body.since, entries[0]?.observedAt, body.cutoff) });
+      return c.json(findFeedMatch(entries, [...body.baseline, ...rssSeen], body.title.trim().toLowerCase(),
+        body.since, entries[0]?.observedAt, body.cutoff) ?? { earliest: null });
     }
     let candidates = entries.filter(matchesRules);
     if (action === 'matches') {
-      const known = new Set(body.baseline);
+      const known = new Set([...body.baseline, ...rssSeen]);
       candidates = candidates.filter(({ id, at, observedAt }) => !known.has(id) &&
         (at ?? observedAt) >= body.since && (at ?? observedAt) <= Math.min(body.cutoff, observedAt));
     }
@@ -302,7 +310,7 @@ export function addWheelRss(app, { auth, readFeed = fetchFeed, verify = verifyEn
       if (approved && approved[candidates.indexOf(first)] === undefined) {
         return c.json({ error: 'Verifying more RSS matches. Wheel will retry shortly.' }, 503);
       }
-      return c.json({ earliest: first.at ?? first.observedAt });
+      return c.json({ earliest: first.at ?? first.observedAt, matchId: first.at == null ? first.id : undefined });
     } catch {
       return c.json({ error: 'OpenAI verification failed. Check your key, model, and API usage, then use Test feed.' }, 502);
     }
