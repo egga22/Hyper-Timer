@@ -1494,6 +1494,10 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     }
   }
   const scheduledCountdown = countdownAt !== undefined;
+  const finalSpin = state.terminal === 'confirmed' && !timer.wheel.marble
+    ? state.queue.at(-1) ?? state.lastEntry
+    : null;
+  const finalCaption = queued ? 'Final spin queued' : 'Trigger confirmed';
   const status = run.error || (state.paused
     ? `Playback paused · ${queued} queued`
     : state.queue[0]?.live && now < state.queue[0].revealAt ? 'Preparing spin…'
@@ -1507,8 +1511,9 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     const waiting = scheduledCountdown && !queued;
     const style = timer.wheel.countdown || 'bar';
     const racing = !!run.playing?.config?.marble;
-    view.countdown.hidden = !scheduledCountdown || racing;
-    view.progress.hidden = !scheduledCountdown || racing || style === 'none';
+    const showCountdown = (scheduledCountdown || finalSpin) && !racing;
+    view.countdown.hidden = !showCountdown;
+    view.progress.hidden = !showCountdown || style === 'none';
     view.progress.dataset.style = style;
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
@@ -1528,7 +1533,13 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         showWaitingOdds(view, run, smooth);
       }
     }
-    if (scheduledCountdown && needsWheelClock() && clockOffset === undefined) {
+    if (finalSpin) {
+      if (view.countdown.textContent !== finalCaption) view.countdown.textContent = finalCaption;
+      if (!view.progress.hidden) {
+        const finalStart = finalSpin.previousAt ?? run.config.lastAt;
+        paintProgress(view.progress, timer, Math.max(1, finalSpin.at - finalStart), 0, style);
+      }
+    } else if (scheduledCountdown && needsWheelClock() && clockOffset === undefined) {
       view.countdown.textContent = 'Syncing countdown…';
       view.progress.hidden = true;
     } else if (scheduledCountdown) {

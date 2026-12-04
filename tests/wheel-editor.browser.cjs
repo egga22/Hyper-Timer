@@ -287,8 +287,9 @@ const assert = require('node:assert/strict');
     await reopenedPhone.getByRole('button', { name: 'Resume Wheel playback', exact: true }).waitFor({ timeout: 3000 });
     await resume.click();
     await wheelStatus.getByText('Playing queue · 2 remaining', { exact: true }).waitFor();
-    // The queue already contains a confirmed result, so no future spin can join it.
-    await bar.waitFor({ state: 'hidden' });
+    // The completed subanimation remains visible while the final result awaits playback.
+    await countdown.filter({ hasText: 'Final spin queued' }).waitFor();
+    await bar.waitFor();
     await page.waitForFunction(landed => [...document.querySelectorAll('.card[data-display-style=wheel] .wheel-dial')]
       .some((node, i) => node.transform.baseVal.getItem(0).angle !== landed[i]), landed);
     await pause.click();
@@ -311,6 +312,8 @@ const assert = require('node:assert/strict');
     ]);
     await reopenedPhone.close();
     await page.waitForFunction(() => window.readWheelRun()?.lastEntry?.confirmed === true && !window.readWheelRun().queue.length);
+    await countdown.filter({ hasText: 'Trigger confirmed' }).waitFor();
+    await bar.waitFor();
     await wheelStatus.getByText('Playing queue · 1 remaining', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(matcherCalls[0].label, 'Label_1');
     assert.equal(timers[0].style, 'wheel');
