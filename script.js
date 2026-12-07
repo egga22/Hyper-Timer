@@ -485,7 +485,7 @@
   let wheelEditor;
   let wheelLoading;
   let wheelPreparation;
-  const loadWheelClient = () => import("./wheel/client.mjs?v=33");
+  const loadWheelClient = () => import("./wheel/client.mjs?v=34");
   function canUseWheel() {
     return !!currentUser;
   }
@@ -3178,7 +3178,9 @@
     const styleVal = f.style ? f.style.value : 'bar';
     const wheelAllowed = canUseWheel();
     const wheelSelected = styleVal === "wheel";
-    $("#wheelEditor").hidden = $("#wheelVisuals").hidden = !wheelSelected || !wheelAllowed;
+    const showChance = wheelSelected && wheelAllowed;
+    $("#wheelEditor").hidden = $("#wheelVisuals").hidden = $("#chanceAnimationField").hidden = !showChance;
+    $("#normalAnimationField").hidden = showChance;
     $("#timerTriggers").hidden = $("#timerCompletion").hidden = wheelSelected && !editingTemplate;
     $("#timerStackOptions").hidden = styleVal !== "multibar";
     timerStackEditor.refresh();
@@ -3196,6 +3198,8 @@
     $("#formatSettings").hidden = !editingTemplate && (wheelSelected || !["custom", "autopct"].includes(f.units.value));
     if (wheelSelected && wheelAllowed && $("#wheelEditor").dataset.open !== "true") {
       $("#wheelEditor").dataset.open = "true";
+      $("#wheelAnimationType").disabled = true;
+      $("#wheelAnimationType").value = "wheel";
       wheelPreparation = prepareWheelEditor(timers.find(timer => timer.id === editId)).catch(error => {
         $("#wheelEditorStatus").textContent = error.message;
       });

@@ -68,7 +68,7 @@
             <option value="chance" hidden disabled>Chance</option>
           </select>
         </div>
-        <div class="field">
+        <div class="field" id="normalAnimationField">
           <label for="f_style">Animation</label>
           <select id="f_style">
             <option value="none">No animation</option>
@@ -80,6 +80,13 @@
             <option value="wheel" hidden disabled>Wheel</option>
             <option value="color">Color</option>
             <option value="pro">Pro Mode (Split)</option>
+          </select>
+        </div>
+        <div class="field" id="chanceAnimationField" hidden>
+          <label for="wheelAnimationType">Animation</label>
+          <select id="wheelAnimationType" disabled>
+            <option value="wheel">Wheel</option>
+            <option value="marble" hidden disabled>Marble Race</option>
           </select>
         </div>
       </div>
@@ -120,6 +127,29 @@
         <div class="note">If set (and no start date), we back-compute a virtual start so progress equals this % right now.</div>
       </div>
       <div id="wheelEditor" hidden>
+        <details id="wheelMarbleSettings" open hidden>
+          <summary>Marble Race settings</summary>
+          <div class="field"><label for="wheelMarbleMode">Planning</label><select id="wheelMarbleMode"><option value="auto">Auto</option><option value="manual">Manual</option></select></div>
+          <div class="field"><label for="wheelMarbleDuration">Seconds per race</label><input id="wheelMarbleDuration" type="number" min="1" value="60"></div>
+          <div class="field"><label for="wheelMarbleIdeal">Ideal total seconds</label><input id="wheelMarbleIdeal" type="number" min="1" value="120"></div>
+          <div class="field"><label for="wheelMarblePrecision">Decimal places in percent chance</label><input id="wheelMarblePrecision" type="number" min="0" max="4" step="1" value="1"></div>
+          <div id="wheelMarbleManual" hidden>
+            <p class="small">Use 20--30 to lock a value across runs or 20-30 to let it vary. Pin values you want to protect from suggested fixes.</p>
+            <div id="wheelMarbleRaceRows"></div>
+            <details>
+              <summary>Race settings JSON</summary>
+              <div class="field">
+                <label for="wheelMarbleRules">Races and rank bands</label>
+                <textarea id="wheelMarbleRules" rows="7" spellcheck="false"></textarea>
+              </div>
+            </details>
+          </div>
+          <div class="field"><label for="wheelMarbleColor">Your marble color</label><input id="wheelMarbleColor" type="color" value="#faf5e8"></div>
+          <label><input id="wheelMarbleHighlight" type="checkbox" checked> Highlight your marble</label>
+          <div class="field"><label for="wheelMarbleFinish">After your marble wins</label><select id="wheelMarbleFinish"><option value="all">Wait for all marbles to finish</option><option value="winners">Wait for the winning places</option><option value="player">End when your marble finishes</option></select></div>
+          <p class="small">During alpha, a blank forecast tests a 5% chance per run.</p>
+          <p id="wheelMarblePlan" aria-live="polite"></p>
+        </details>
         <details id="wheelTriggerSettings" open>
           <summary>End trigger</summary>
           <div class="field">
@@ -262,32 +292,6 @@
         </div>
         <div id="timerStackOptions" hidden></div>
         <div id="wheelVisuals" hidden>
-        <details id="wheelMarbleSettings" hidden>
-          <summary>Chance animation</summary>
-          <div class="field"><label for="wheelAnimationType">Animation</label><select id="wheelAnimationType"><option value="wheel">Wheel</option><option value="marble">Marble Race</option></select></div>
-          <div id="wheelMarbleOptions" hidden>
-            <div class="field"><label for="wheelMarbleMode">Planning</label><select id="wheelMarbleMode"><option value="auto">Auto</option><option value="manual">Manual</option></select></div>
-            <div class="field"><label for="wheelMarbleDuration">Seconds per race</label><input id="wheelMarbleDuration" type="number" min="1" value="60"></div>
-            <div class="field"><label for="wheelMarbleIdeal">Ideal total seconds</label><input id="wheelMarbleIdeal" type="number" min="1" value="120"></div>
-            <div class="field"><label for="wheelMarblePrecision">Decimal places in percent chance</label><input id="wheelMarblePrecision" type="number" min="0" max="4" step="1" value="1"></div>
-            <div id="wheelMarbleManual" hidden>
-              <p class="small">Use 20--30 to lock a value across runs or 20-30 to let it vary. Pin values you want to protect from suggested fixes.</p>
-              <div id="wheelMarbleRaceRows"></div>
-              <details>
-                <summary>Race settings JSON</summary>
-                <div class="field">
-                  <label for="wheelMarbleRules">Races and rank bands</label>
-                  <textarea id="wheelMarbleRules" rows="7" spellcheck="false"></textarea>
-                </div>
-              </details>
-            </div>
-            <div class="field"><label for="wheelMarbleColor">Your marble color</label><input id="wheelMarbleColor" type="color" value="#faf5e8"></div>
-            <label><input id="wheelMarbleHighlight" type="checkbox" checked> Highlight your marble</label>
-            <div class="field"><label for="wheelMarbleFinish">After your marble wins</label><select id="wheelMarbleFinish"><option value="all">Wait for all marbles to finish</option><option value="winners">Wait for the winning places</option><option value="player">End when your marble finishes</option></select></div>
-            <p class="small">During alpha, a blank forecast tests a 5% chance per run.</p>
-            <p id="wheelMarblePlan" aria-live="polite"></p>
-          </div>
-        </details>
         <details open>
           <summary>Spin schedule</summary>
           <div class="field"><label for="wheelInterval">Default interval in seconds</label><input id="wheelInterval" type="number" step=".001" min=".001" value="3600"></div>
@@ -878,7 +882,7 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=18" defer></script>
-<script src="script.js?v=51" defer></script>
+<script src="script.js?v=52" defer></script>
   <dialog id="wheelOverlapWarning">
     <form method="dialog">
       <p>Runs may overlap and queue during normal playback. We recommend scheduling runs farther apart or shortening the duration. Save this setup anyway?</p>
