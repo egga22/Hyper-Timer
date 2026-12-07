@@ -10,6 +10,8 @@ const $ = id => document.getElementById(id);
 const COLORS = ['green', 'red', 'yellow'];
 const DEFAULT_COLORS = { green: '#53cc79', red: '#bd414b', yellow: '#ffcd43' };
 const field = name => $('wheel' + name);
+const marbleAnimationOption = () => field('AnimationType').querySelector('[value=marble]');
+const marbleAnimationAllowed = () => !marbleAnimationOption().disabled;
 const colorField = color => color[0].toUpperCase() + color.slice(1);
 const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
 const percent = n => n < .00000001 ? `${(n * 100).toExponential(2)}%`
@@ -368,7 +370,7 @@ function readEditor(existing, preview, { now = Date.now(), templateDefaults = nu
   const unchanged = previous?.interval === interval && previous?.schedule === schedule;
   const original = isRestore ? null : field('Temporary').checked ? settings?.original || previous : null;
   const offset = (isRestore ? settings?.original?.offset : unchanged ? previous.offset : null) ?? -new Date().getTimezoneOffset();
-  const isMarble = !field('MarbleSettings').hidden && field('AnimationType').value === 'marble';
+  const isMarble = marbleAnimationAllowed() && field('AnimationType').value === 'marble';
   const forecastValue = field('Forecast').value;
   const test = isMarble && !forecastValue.trim();
   const model = templateDefaults?.model && templateDefaults.forecast === forecastValue
@@ -777,7 +779,7 @@ export function setupEditor() {
   function loadAppearance(settings, minimums = settings?.minimums) {
     field('Duration').value = settings?.animation?.durationText ?? (settings?.animation?.duration ?? 1000) / 1000;
     const marble = settings?.marble;
-    field('AnimationType').value = marble && !field('MarbleSettings').hidden ? 'marble' : 'wheel';
+    field('AnimationType').value = marble && marbleAnimationAllowed() ? 'marble' : 'wheel';
     field('MarbleMode').value = marble?.mode ?? 'auto';
     field('MarbleDuration').value = (marble?.duration ?? 60000) / 1000;
     field('MarbleIdeal').value = (marble?.ideal ?? 120000) / 1000;
@@ -805,8 +807,8 @@ export function setupEditor() {
   }
   let previewTimer;
   function previewMarble() {
-    const selected = !field('MarbleSettings').hidden && field('AnimationType').value === 'marble';
-    field('MarbleOptions').hidden = !selected;
+    const selected = marbleAnimationAllowed() && field('AnimationType').value === 'marble';
+    field('MarbleSettings').hidden = !selected;
     field('MarbleManual').hidden = field('MarbleMode').value !== 'manual';
     const test = selected && !field('Forecast').value.trim();
     field('TriggerType').closest('details').hidden = test;
@@ -839,11 +841,13 @@ export function setupEditor() {
       } catch (error) { field('MarblePlan').textContent = error.message; }
     }, 180);
   }
+  field('AnimationType').addEventListener('change', previewMarble);
   field('Editor').addEventListener('input', previewMarble);
   field('Visuals').addEventListener('input', previewMarble);
   return {
     open(timer, userId, template, editingTemplate, gmailAllowed, includeLabels = false, marbleAllowed = false) {
-      field('MarbleSettings').hidden = !marbleAllowed;
+      const marbleOption = marbleAnimationOption();
+      marbleOption.hidden = marbleOption.disabled = !marbleAllowed;
       editing = timer;
       owner = userId;
       isTemplateEditor = editingTemplate;
@@ -864,6 +868,7 @@ export function setupEditor() {
       } : null;
       const selectedMinimums = (timer && localMinimums(owner, timer.id)) || settings?.minimums;
       loadAppearance(settings, selectedMinimums);
+      field('AnimationType').disabled = false;
       field('Temporary').checked = !!settings?.original;
       delete field('Temporary').dataset.revert;
       field('Revert').hidden = !settings?.original;
@@ -909,7 +914,7 @@ export function setupEditor() {
       return makeWheelTemplate({ ...readEditor(null, true, { now: templateReference, templateDefaults }), countdownSettings });
     },
     async save(timer, id) {
-      const run = timer?.wheel && (!timer.wheel.marble || !field('MarbleSettings').hidden) ? getRun(timer, owner) : null;
+      const run = timer?.wheel && (!timer.wheel.marble || marbleAnimationAllowed()) ? getRun(timer, owner) : null;
       let config = readEditor(timer, false, { templateDefaults, run });
       if (config.overlap > .001) {
         if (!await overlapAccepted()) throw new Error('Adjust the schedule or duration and try again.');

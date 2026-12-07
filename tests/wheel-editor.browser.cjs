@@ -137,9 +137,14 @@ const assert = require('node:assert/strict');
       await page.locator('#addBtn').click();
       await page.locator('#f_name').fill('Marble alpha test');
       await page.locator('#f_mode').selectOption('chance');
+      const animation = page.getByLabel('Animation', { exact: true }).filter({ visible: true });
+      assert.equal(await animation.getAttribute('id'), 'wheelAnimationType');
+      await animation.selectOption({ label: 'Marble Race' });
+      await page.locator('#wheelMarbleDuration').waitFor();
+      await animation.selectOption({ label: 'Wheel' });
+      await page.locator('#wheelMarbleSettings').waitFor({ state: 'hidden' });
+      await animation.selectOption({ label: 'Marble Race' });
       await page.locator('#advancedVisuals').evaluate(section => { section.open = true; });
-      await page.locator('#wheelMarbleSettings > summary').click();
-      await page.locator('#wheelAnimationType').selectOption('marble');
       await page.locator('#wheelForecast').fill('');
       await page.locator('#wheelMarbleDuration').fill('1');
       await page.locator('#wheelMarbleMode').selectOption('manual');
@@ -166,6 +171,11 @@ const assert = require('node:assert/strict');
       await marbleCard.locator('.wheel-details [role=status]').filter({ hasText: /Your marble (won|was eliminated)/ }).waitFor();
       await marbleCard.locator('.wheel-countdown').filter({ hasText: /^Next run in / }).waitFor();
       assert.equal(timers.find(timer => timer.name === 'Marble alpha test').wheel.marble.test, true);
+      await marbleCard.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.locator('#wheelMarbleDuration').waitFor();
+      assert.equal(await animation.inputValue(), 'marble');
+      assert.equal(await page.locator('#wheelMarbleDuration').inputValue(), '1');
+      await page.keyboard.press('Escape');
       assert.deepEqual(errors, []);
     }
     if (process.env.MARBLE_BROWSER_ONLY) {
@@ -552,6 +562,7 @@ const assert = require('node:assert/strict');
     await page.locator('#addBtn').click();
     await page.locator('#f_mode').selectOption('chance');
     await page.locator('#wheelRssUrl').waitFor();
+    assert.equal(await page.locator('#wheelAnimationType option[value=marble]').isDisabled(), true);
     assert.equal(await page.locator('#wheelTriggerType option[value="gmail"]').isDisabled(), true);
     await page.keyboard.press('Escape');
     await page.locator('#settingsBtn').click();
@@ -618,7 +629,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=33');
+      const wheel = await import('/wheel/client.mjs?v=34');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -652,7 +663,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
     const cadence = await page.evaluate(async timer => {
-      const wheel = await import('/wheel/client.mjs?v=33');
+      const wheel = await import('/wheel/client.mjs?v=34');
       const editor = wheel.setupEditor();
       const user = 'cadence-regression';
       const anchor = Date.now() - 11_000;
@@ -716,7 +727,7 @@ const assert = require('node:assert/strict');
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
     const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=33');
+      const wheel = await import('/wheel/client.mjs?v=34');
       const editor = wheel.setupEditor();
       const user = 'gmail-regression';
       const timerA = { ...source, id: 'gmail-a' };
