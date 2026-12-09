@@ -153,6 +153,17 @@ const assert = require('node:assert/strict');
       await raceTwo.getByLabel('Marbles', { exact: true }).fill('20--30');
       await raceTwo.getByLabel('Pin marbles').check();
       await page.locator('#wheelMarblePlan').filter({ hasText: '2 races' }).waitFor();
+      const manualRules = page.locator('#wheelMarbleRules');
+      const originalRules = await manualRules.inputValue();
+      await page.getByRole('button', { name: 'Suggest forecast adjustments' }).click();
+      const rankChange = page.getByRole('button', { name: 'Apply rank-band change' });
+      await rankChange.waitFor();
+      assert.equal(await manualRules.inputValue(), originalRules);
+      await rankChange.click();
+      const approvedRules = JSON.parse(await manualRules.inputValue());
+      assert.notDeepEqual(approvedRules, JSON.parse(originalRules));
+      assert.equal(approvedRules[1].racers, '20--30');
+      assert.equal(timers.some(timer => timer.name === 'Marble alpha test'), false);
       await page.locator('#wheelMarbleMode').selectOption('auto');
       await page.locator('#wheelInterval').fill('2');
       await page.locator('#wheelMarblePlan').filter({ hasText: '5% test chance' }).waitFor({ timeout: 4000 })
@@ -629,7 +640,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=34');
+      const wheel = await import('/wheel/client.mjs?v=35');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -663,7 +674,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
     const cadence = await page.evaluate(async timer => {
-      const wheel = await import('/wheel/client.mjs?v=34');
+      const wheel = await import('/wheel/client.mjs?v=35');
       const editor = wheel.setupEditor();
       const user = 'cadence-regression';
       const anchor = Date.now() - 11_000;
@@ -727,7 +738,7 @@ const assert = require('node:assert/strict');
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
     const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=34');
+      const wheel = await import('/wheel/client.mjs?v=35');
       const editor = wheel.setupEditor();
       const user = 'gmail-regression';
       const timerA = { ...source, id: 'gmail-a' };

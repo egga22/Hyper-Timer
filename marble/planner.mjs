@@ -1,3 +1,5 @@
+import { compileRaces } from './model.mjs';
+
 export function readRange(input, label, { scale = 1, min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
   const match = /^(\d*\.?\d+)(?:\s*(--?)\s*(\d*\.?\d+))?$/.exec(String(input).trim());
   if (!match) throw new Error(`Enter a value or range for ${label}.`);
@@ -196,4 +198,45 @@ export function manualRaces(rows, random = () => 0) {
     return { racers, bands: [...selected, { through: racers, action: last.action }] };
   });
   return races;
+}
+
+export function suggestRankBands(rules, targets, current) {
+  const best = targets.map(() => null);
+  const errors = targets.map(target => Math.abs(current - target));
+  // Evaluate one edit at a time so every suggestion has a small, reviewable diff.
+  for (const [raceIndex, race] of rules.entries()) {
+    for (const [bandIndex, band] of race.bands.entries()) {
+      if (band.pinned) continue;
+      const edits = ['advance', 'retry', 'restart', 'lose', 'win']
+        .filter(action => action !== band.action)
+        .map(action => ({ action }));
+      const rank = Number(band.through);
+      if (Number.isInteger(rank)) {
+        const low = Number(race.bands[bandIndex - 1]?.through ?? 0) + 1;
+        const next = race.bands[bandIndex + 1]?.through;
+        const high = Number(next === 'all' ? race.racers : next) - 1;
+        for (let through = low; through <= high; through++) {
+          if (through !== rank) edits.push({ through });
+        }
+      }
+      for (const edit of edits) {
+        const updated = { ...band, ...edit };
+        const bands = race.bands.map((value, i) => i === bandIndex ? updated : value);
+        const candidate = rules.map((value, i) => i === raceIndex ? { ...race, bands } : value);
+        let probability;
+        try {
+          probability = compileRaces(manualRaces(candidate)).probability;
+          const high = compileRaces(manualRaces(candidate, () => .999999999)).probability;
+          if (!(probability > 0 && probability < 1 && high > 0 && high < 1)) continue;
+        } catch { continue; }
+        targets.forEach((target, i) => {
+          const error = Math.abs(probability - target);
+          if (error >= errors[i] - 1e-10) return;
+          errors[i] = error;
+          best[i] = { rules: candidate, probability, raceIndex, bandIndex, before: band, after: updated };
+        });
+      }
+    }
+  }
+  return best;
 }
