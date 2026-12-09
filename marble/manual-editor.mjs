@@ -1,6 +1,6 @@
-const actions = {
+export const rankActions = {
   advance: 'Advance', lose: 'Eliminate', win: 'Win', retry: 'Retry this race',
-  skip: 'Skip next race', back: 'Go back one race', restart: 'Restart the run'
+  final: 'Jump to final race', skip: 'Skip next race', back: 'Go back one race', restart: 'Restart the run'
 };
 
 export function bindManualRaces(container, source) {
@@ -62,7 +62,7 @@ export function bindManualRaces(container, source) {
         const remaining = bandIndex === race.bands.length - 1;
         const action = document.createElement('select');
         action.setAttribute('aria-label', `Action for rank band ${bandIndex + 1} in race ${index + 1}`);
-        action.append(...Object.entries(actions).map(([value, text]) => new Option(text, value)));
+        action.append(...Object.entries(rankActions).map(([value, text]) => new Option(text, value)));
         action.value = band.action;
         action.onchange = () => { band.action = action.value; update(false); };
         if (remaining) row.append('Remaining ranks');

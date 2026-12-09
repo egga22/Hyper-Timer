@@ -153,6 +153,17 @@ const assert = require('node:assert/strict');
       await raceTwo.getByLabel('Marbles', { exact: true }).fill('20--30');
       await raceTwo.getByLabel('Pin marbles').check();
       await page.locator('#wheelMarblePlan').filter({ hasText: '2 races' }).waitFor();
+      const manualRules = page.locator('#wheelMarbleRules');
+      const originalRules = await manualRules.inputValue();
+      await page.getByRole('button', { name: 'Suggest forecast adjustments' }).click();
+      const rankChange = page.getByRole('button', { name: 'Apply rank-band change' });
+      await rankChange.waitFor();
+      assert.equal(await manualRules.inputValue(), originalRules);
+      await rankChange.click();
+      const approvedRules = JSON.parse(await manualRules.inputValue());
+      assert.notDeepEqual(approvedRules, JSON.parse(originalRules));
+      assert.equal(approvedRules[1].racers, '20--30');
+      assert.equal(timers.some(timer => timer.name === 'Marble alpha test'), false);
       await page.locator('#wheelMarbleMode').selectOption('auto');
       await page.locator('#wheelInterval').fill('2');
       await page.locator('#wheelMarblePlan').filter({ hasText: '5% test chance' }).waitFor({ timeout: 4000 })

@@ -1,5 +1,5 @@
-import { bindManualRaces } from '../marble/manual-editor.mjs';
-import { autoRaces, manualRaces, readRange, chooseRange } from '../marble/planner.mjs';
+import { bindManualRaces, rankActions } from '../marble/manual-editor.mjs';
+import { autoRaces, manualRaces, readRange, chooseRange, suggestRankBands } from '../marble/planner.mjs';
 import { compileRaces } from '../marble/model.mjs';
 import { playMarble } from '../marble/playback.mjs';
 import { compileForecast, planOutcome } from './model.mjs';
@@ -740,7 +740,10 @@ export function setupEditor() {
   };
   field('ForecastFile').onchange = async () => {
     const file = field('ForecastFile').files[0];
-    if (file) field('Forecast').value = await file.text();
+    if (file) {
+      field('Forecast').value = await file.text();
+      previewMarble();
+    }
   };
   field('Revert').onclick = () => {
     const original = editing?.wheel?.original;
@@ -749,6 +752,7 @@ export function setupEditor() {
     field('Schedule').value = original.schedule;
     field('Temporary').checked = false;
     field('Temporary').dataset.revert = 'true';
+    previewMarble();
   };
   field('Validate').onclick = () => {
     try {
@@ -805,11 +809,97 @@ export function setupEditor() {
     field('EditorStatus').textContent = '';
     previewWedges();
   }
+  function showMarbleSuggestions() {
+    const output = field('MarbleSuggestions');
+    output.replaceChildren();
+    try {
+      const now = Date.now();
+      const config = readEditor(editing, true, { now, templateDefaults });
+      const { marble } = config;
+      if (marble?.mode !== 'manual') return;
+      const forecast = configuredForecast(config.model, marble.test);
+      const chanceAt = at => Math.exp(scheduledOdds(forecast, config.lastAt, config.lastEnd, at).logGreen);
+      const current = compileRaces(manualRaces(marble.rules)).probability;
+      const forecastChance = chanceAt(config.nextAt);
+      const alternatives = [{ chance: forecastChance }];
+      const scheduleChanges = !marble.test && field('Temporary').dataset.revert !== 'true';
+      if (scheduleChanges) {
+        const intervalLabel = value => Math.round(value * 1000) / 1000;
+        for (const factor of [.125, .25, .5, .75, 1.25, 1.5, 2, 3, 4, 8]) {
+          const interval = config.schedule.trim() ? config.interval : Math.round(config.interval * factor);
+          const schedule = config.schedule.replace(/(\/\s*)([\d.]+)(?=\s*$)/gm,
+            (_, prefix, seconds) => prefix + Math.max(.001, intervalLabel(Number(seconds) * factor)));
+          if (interval < 1 || (interval === config.interval && schedule === config.schedule)) continue;
+          const times = spinTimes({ ...config, anchor: now, interval, week: parseWeeklyRules(schedule) },
+            Math.max(now, config.lastAt));
+          const first = times.next().value;
+          if (first === undefined || (!config.schedule.trim() && (config.cutoff - first) / interval >= 100000)) continue;
+          const change = config.schedule.trim() ? `Weekly schedule:\n${schedule.trim()}`
+            : `Run interval: ${config.interval / 1000} s → ${interval / 1000} s`;
+          try {
+            alternatives.push({ chance: chanceAt(first), interval, schedule, change });
+          } catch { continue; }
+        }
+      }
+      const edits = suggestRankBands(marble.rules, alternatives.map(option => option.chance), current);
+      const gap = (option, probability) => Math.abs(option.chance - probability);
+      const originalGap = gap(alternatives[0], current);
+      const best = [null, null, null];
+      alternatives.forEach((option, i) => {
+        const edit = edits[i];
+        const choices = i ? [[1, null], [2, edit]] : [[0, edit]];
+        for (const [type, rule] of choices) {
+          if (type !== 1 && !rule) continue;
+          const probability = rule?.probability ?? current;
+          const error = gap(option, probability);
+          if (error >= (best[type]?.error ?? originalGap) - 1e-10) continue;
+          best[type] = { option, rule, probability, error };
+        }
+      });
+
+      for (const proposal of best.filter(Boolean)) {
+        const { option, rule, probability } = proposal;
+        const row = document.createElement('div');
+        const description = document.createElement('p');
+        const rankLabel = band => `${band.through === 'all' ? 'remaining ranks' : `through rank ${band.through}`} (${rankActions[band.action]})`;
+        const changes = [];
+        if (rule) changes.push(`Race ${rule.raceIndex + 1}: ${rankLabel(rule.before)} → ${rankLabel(rule.after)}`);
+        if (option.change) changes.push(option.change);
+        changes.push(`First run forecast: ${percent(option.chance)}. By rank bands: ${percent(probability)}.`);
+        description.style.whiteSpace = 'pre-line';
+        description.textContent = changes.join('\n');
+        const apply = document.createElement('button');
+        apply.type = 'button';
+        apply.className = 'btn';
+        apply.textContent = rule && option.change ? 'Apply both changes'
+          : rule ? 'Apply rank-band change' : 'Apply frequency change';
+        apply.onclick = () => {
+          if (option.change) {
+            field('Interval').value = option.interval / 1000;
+            field('Schedule').value = option.schedule;
+          }
+          if (rule) {
+            field('MarbleRules').value = JSON.stringify(rule.rules, null, 2);
+            renderManualRaces();
+          }
+          previewMarble();
+        };
+        row.append(description, apply);
+        output.append(row);
+      }
+      if (!output.childElementCount) output.textContent = 'No tested change brings the first run closer to the forecast.';
+    } catch (error) {
+      output.textContent = error.message;
+    }
+  }
+
   let previewTimer;
   function previewMarble() {
     const selected = marbleAnimationAllowed() && field('AnimationType').value === 'marble';
     field('MarbleSettings').hidden = !selected;
     field('MarbleManual').hidden = field('MarbleMode').value !== 'manual';
+    field('MarbleSuggest').hidden = !selected || field('MarbleManual').hidden;
+    field('MarbleSuggestions').replaceChildren();
     const test = selected && !field('Forecast').value.trim();
     field('TriggerType').closest('details').hidden = test;
     field('Duration').closest('.field').hidden = selected;
@@ -841,6 +931,7 @@ export function setupEditor() {
       } catch (error) { field('MarblePlan').textContent = error.message; }
     }, 180);
   }
+  field('MarbleSuggest').addEventListener('click', showMarbleSuggestions);
   field('AnimationType').addEventListener('change', previewMarble);
   field('Editor').addEventListener('input', previewMarble);
   field('Visuals').addEventListener('input', previewMarble);
