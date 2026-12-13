@@ -170,7 +170,7 @@
       fullscreenRedrawCards.forEach(target => {
         if (!target.isConnected) return;
         const timer = timers.find(t => String(t.id) === target.dataset.id);
-        const canvas = target.querySelector('canvas');
+        const canvas = target.querySelector('.canvaswrap > canvas');
         if (!timer || !canvas) return;
         const style = target.dataset.displayStyle || timer.style;
         drawVisual(canvas, style === timer.style ? timer : { ...timer, style });
