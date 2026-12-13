@@ -4822,13 +4822,6 @@
     const nameEl = document.createElement("span");
     nameEl.textContent = t.name || "Untitled";
     title.appendChild(nameEl);
-    if (timerLoopsEnabled(t) && t.mode === "duration"){
-      const badgeEl = document.createElement("span");
-      badgeEl.className = "badge";
-      const loops = Math.max(0, Math.floor(Number(t.loopCount) || 0));
-      badgeEl.textContent = `Loops ×${loops}`;
-      title.appendChild(badgeEl);
-    }
     card.appendChild(title);
 
     const subt = document.createElement("div");
@@ -6131,7 +6124,13 @@
     return [];
   }
 
-  function openPairPicker(board, saved) {
+  let pairTheater = false;
+  function openPairPicker(event) {
+    event.preventDefault();
+    if (!canPairFullscreenTimers() || timers.length < 2) return;
+    pairTheater = event.type === "contextmenu";
+    const board = pairBoardTimers();
+    const saved = lastSplit(board);
     const ids = [...saved, ...board.map(timer => String(timer.id)).filter(id => !saved.includes(id))];
     [pairFirst, pairSecond].forEach((select, index) => {
       select.replaceChildren(...board.map(timer => new Option(timer.name || "Untitled", timer.id)));
@@ -6141,19 +6140,8 @@
     $("#pairPicker").showModal();
   }
 
-  pairOpen.addEventListener("click", () => {
-    if (!canPairFullscreenTimers() || timers.length < 2) return;
-    const board = pairBoardTimers();
-    openPairPicker(board, lastSplit(board));
-  });
-  pairOpen.addEventListener("contextmenu", event => {
-    if (!canPairFullscreenTimers() || timers.length < 2) return;
-    event.preventDefault();
-    const board = pairBoardTimers();
-    const saved = lastSplit(board);
-    if (saved.length === 2) openPairScreen(saved, { theater: true });
-    else openPairPicker(board, saved);
-  });
+  pairOpen.addEventListener("click", openPairPicker);
+  pairOpen.addEventListener("contextmenu", openPairPicker);
   function updatePairStart() {
     pairStart.disabled = !pairFirst.value || !pairSecond.value || pairFirst.value === pairSecond.value;
   }
@@ -6182,8 +6170,9 @@
     [...pairCards.children].forEach(scheduleFullscreenRedraw);
   }
 
-  pairStart.addEventListener("click", () => {
-    if (!canPairFullscreenTimers()) return;
+  function startPair(event) {
+    event.preventDefault();
+    if (pairStart.disabled || !canPairFullscreenTimers()) return;
     const ids = pairBoardTimers().map(timer => String(timer.id))
       .filter(id => id === pairFirst.value || id === pairSecond.value);
     if (ids.length !== 2) return;
@@ -6193,8 +6182,10 @@
       console.warn("Could not save the last split", error);
     }
     $("#pairPicker").close();
-    openPairScreen(ids);
-  });
+    openPairScreen(ids, { theater: pairTheater || event.type === "contextmenu" });
+  }
+  pairStart.addEventListener("click", startPair);
+  pairStart.addEventListener("contextmenu", startPair);
   document.addEventListener("fullscreenchange", () => {
     if (pairNative && document.fullscreenElement !== pairStage) {
       pairNative = false;
