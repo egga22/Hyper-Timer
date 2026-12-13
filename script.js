@@ -314,6 +314,7 @@
   const settingsPercentHover = $("#settingsPercentHover");
   const settingsDefaultsSaveBtn = $("#settingsDefaultsSaveBtn");
   const settingsSaveAnimation = $("#settingsSaveAnimation");
+  const settingsAutoDelete = $("#settingsAutoDelete");
   const settingsDefaultsStatus = $("#settingsDefaultsStatus");
   const settingsLoopsSection = $("#settingsLoopsSection");
   const settingsLoopsToggle = $("#settingsLoopsToggle");
@@ -441,6 +442,7 @@
     defaultUnits: "auto",
     autoDisplayMode: "Standard",
     defaultCustomFormat: "{HH}:{mm}:{ss}",
+    autoDeleteOnFinish: false,
     loopsEnabled: true,
     percentHoverEnabled: false,
     wheelOddsDefault: "smooth",
@@ -1212,6 +1214,7 @@
       defaultUnits: sanitizeUnitsPreference(base.defaultUnits),
       autoDisplayMode: sanitizeAutoDisplayMode(base.autoDisplayMode ?? base.autoMode ?? base.autoUnitsMode),
       defaultCustomFormat: sanitizeCustomFormat(base.defaultCustomFormat ?? base.customFormat),
+      autoDeleteOnFinish: base.autoDeleteOnFinish === true,
       loopsEnabled,
       fullscreenControls: sanitizeFullscreenControls(base.fullscreenControls),
       fullscreenPlacement: validFullscreenPlacement(base.fullscreenPlacement) || "default",
@@ -1440,6 +1443,7 @@
       settingsCustomFormat.value = sanitizedFormat;
     }
     settingsSaveAnimation.value = userPreferences.saveAnimationBehavior;
+    settingsAutoDelete.checked = userPreferences.autoDeleteOnFinish;
     $("#settingsWheelOdds").hidden = !canUseWheel();
     $("#settingsWheelOddsDefault").value = userPreferences.wheelOddsDefault;
     $("#settingsWheelOddsOverrides").checked = userPreferences.wheelOddsOverrides;
@@ -2057,6 +2061,7 @@
     const pending = sanitizePreferences({
       ...userPreferences,
       saveAnimationBehavior: settingsSaveAnimation.value,
+      autoDeleteOnFinish: settingsAutoDelete.checked,
       wheelOddsDefault: $("#settingsWheelOddsDefault").value,
       wheelOddsOverrides: $("#settingsWheelOddsOverrides").checked,
       defaultStyle: settingsDefaultStyle.value,
@@ -2068,6 +2073,7 @@
     const current = sanitizePreferences(userPreferences);
     if (
       pending.saveAnimationBehavior === current.saveAnimationBehavior &&
+      pending.autoDeleteOnFinish === current.autoDeleteOnFinish &&
       pending.wheelOddsDefault === current.wheelOddsDefault &&
       pending.wheelOddsOverrides === current.wheelOddsOverrides &&
       pending.defaultStyle === current.defaultStyle &&
@@ -2091,6 +2097,7 @@
     const pending = sanitizePreferences({
       ...userPreferences,
       saveAnimationBehavior: settingsSaveAnimation.value,
+      autoDeleteOnFinish: settingsAutoDelete.checked,
       wheelOddsDefault: $("#settingsWheelOddsDefault").value,
       wheelOddsOverrides: $("#settingsWheelOddsOverrides").checked,
       defaultStyle: settingsDefaultStyle.value,
@@ -2102,6 +2109,7 @@
 
     const current = sanitizePreferences(userPreferences);
     const unchanged = pending.saveAnimationBehavior === current.saveAnimationBehavior &&
+      pending.autoDeleteOnFinish === current.autoDeleteOnFinish &&
       pending.wheelOddsDefault === current.wheelOddsDefault &&
       pending.wheelOddsOverrides === current.wheelOddsOverrides &&
       pending.defaultStyle === current.defaultStyle &&
@@ -3609,6 +3617,7 @@
     chanceOption.hidden = chanceOption.disabled = !canUseWheel();
     editorSourceTemplate = template || templates.find(item => item.id === timers.find(timer => timer.id === id)?.sourceTemplateId);
     editingTemplate = editTemplate;
+    $("#timerAutoDeleteField").hidden = editTemplate;
     editor.classList.toggle("editing-template", editTemplate);
     editor.classList.toggle("editing-legacy-wheel-template", editTemplate && !!template?.wheel);
     showTemplateFieldList(template);
@@ -3663,6 +3672,7 @@
     previewFullscreenLayout();
     f.name.value = (editingTemplate ? template.name : draft.name)||""; f.mode.value=draft.style === "wheel" ? "chance" : draft.mode || "duration"; f.style.value=draft.style||"bar"; f.color.value=draft.color||"#6c7bff";
     if (f.color2) f.color2.value = draft.color2 || draft.color || "#6c7bff";
+    $("#timerAutoDelete").value = draft.autoDeleteOnFinish === true ? "on" : draft.autoDeleteOnFinish === false ? "off" : "default";
     loadTimerFormat(draft);
     $("#formatSettings").open = f.units.value === "custom";
     f.ring_thickness.value=draft.ring_thickness??10; f.ease.value=draft.ease||"linear"; f.tick.value=draft.tick??100; f.ms.value=draft.ms||"off";
@@ -4540,7 +4550,9 @@
       }
     }
     const useScheduleStart = loopConfig.enabled && loopConfig.unit === "shortterm" && loopConfig.startBehavior === "custom";
+    const autoDelete = $("#timerAutoDelete").value;
     const base = {
+      autoDeleteOnFinish: autoDelete === "default" ? undefined : autoDelete === "on",
       awakeFullscreen: $("#timerAwakeFullscreen").value,
       awakeBoard: $("#timerAwakeBoard").checked,
       fullscreenPlacement: $("#fullscreenPlacement").value,
@@ -4989,9 +5001,7 @@
       } else if (act==="delete"){
         if (confirm("Delete timer?")){
           try {
-            localStorage.setItem(deletedTimerKey(), JSON.stringify([
-              { deletedAt: Date.now(), timer: t }, ...readDeletedTimers().filter(entry => entry.timer.id !== t.id)
-            ]));
+            archiveDeletedTimers([t]);
           } catch (error) {
             alert("Free up browser storage to keep a recovery copy before deleting.");
             return;
@@ -5623,6 +5633,8 @@
     const cardsById = groupTimerCards(grid);
     const pair = typeof pairScreen !== "undefined" && pairScreen.open ? groupTimerCards(pairCards) : null;
     const fullscreenCard = activeNativeFullscreenElement() || fallbackFullscreenCard;
+    const finishedToDelete = [];
+    let completedAny = false;
     timers.forEach(t=>{
       if (t.style === "pro") ensureProSplitState(t);
       const cards = cardsById.get(String(t.id));
@@ -5688,17 +5700,34 @@
         else if (tr.type==="interval"){ const intMs=(tr.intervalSec*1000)||1000; const kPrev=Math.floor(ePrev/intMs), kNow=Math.floor(eNow/intMs); const last=t._kMap[tr.id]??0; if (kNow>last){ const quantRem = total - kNow*intMs; fireAction(t,tr,Math.max(0,quantRem),total); t._kMap[tr.id]=kNow; } }
       });
 
-      if (rem <= 0 && !t.completed && (!currentUser || verifiedTimerBoard)){
+      if (rem <= 0 && !t.completed && !t.paused && (!currentUser || verifiedTimerBoard)){
         t.completed = true;
         if (t.doneSoundDataUrl) playDataUrl(t.doneSoundDataUrl); else tone(990,.25);
         if (t.doneTts) speak(fillTokens(t.doneTts, 0, total, t));
-        if (timerLoopsEnabled(t)) {
-          handleLoopRestart(t, total);
+        const restarted = handleLoopRestart(t, total);
+        const autoDelete = typeof t.autoDeleteOnFinish === "boolean"
+          ? t.autoDeleteOnFinish : userPreferences.autoDeleteOnFinish;
+        if (!restarted && autoDelete) {
+          finishedToDelete.push(t);
         }
-        updateAndSaveTimers(null, { automatic: true });
+        completedAny = true;
       }
       t._prevRem = timerLoopsEnabled(t) ? remainingMs(t) : rem;
     });
+    if (completedAny) {
+      let nextTimers = timers;
+      if (finishedToDelete.length) {
+        try {
+          archiveDeletedTimers(finishedToDelete);
+          const ids = new Set(finishedToDelete.map(timer => timer.id));
+          nextTimers = timers.filter(timer => !ids.has(timer.id));
+        } catch (error) {
+          console.warn("Finished timers were kept because recovery storage was unavailable.", error);
+        }
+      }
+      updateAndSaveTimers(nextTimers, { automatic: true })
+        .catch(error => console.error("Could not save timer completion.", error));
+    }
     updateScreenAwake();
     const minTick = timers.length ? Math.min(...timers.map(t=> +t.tick || 100), 100) : 100;
     setTimeout(()=> requestAnimationFrame(tick), clamp(minTick, 16, 250));
@@ -5706,6 +5735,7 @@
 
   if (settingsBtn) settingsBtn.addEventListener('click', () => openSettingsDialog());
   settingsSaveAnimation.addEventListener("change", handlePreferenceFieldChange);
+  settingsAutoDelete.addEventListener("change", handlePreferenceFieldChange);
   $("#settingsWheelOddsDefault").addEventListener("change", handlePreferenceFieldChange);
   $("#settingsWheelOddsOverrides").addEventListener("change", handlePreferenceFieldChange);
   if (settingsDefaultStyle) settingsDefaultStyle.addEventListener('change', handlePreferenceFieldChange);
@@ -5924,6 +5954,14 @@
     } catch (error) {
       return [];
     }
+  }
+  function archiveDeletedTimers(deletedTimers) {
+    const deletedAt = Date.now();
+    const ids = new Set(deletedTimers.map(timer => timer.id));
+    localStorage.setItem(deletedTimerKey(), JSON.stringify([
+      ...deletedTimers.map(timer => ({ deletedAt, timer })),
+      ...readDeletedTimers().filter(entry => !ids.has(entry.timer.id))
+    ]));
   }
   function showDeletedTimers() {
     const list = $("#deletedList");
