@@ -1602,9 +1602,16 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
   const queued = state.queue.length;
   // Collection can be waiting on the trigger service after a spin is due.
   // Keep the display on the schedule while that result is being collected.
-  let countdownAt = state.terminal ? undefined : run.nextAt;
+  const concealed = state.terminal === 'confirmed' && !timer.wheel.marble && queued > 0;
+  // Collection stops at the match. Advance a display-only cursor until playback
+  // reveals it, leaving the real schedule untouched for Continue.
+  if (!concealed) run.preview = null;
+  else if (run.preview?.schedule !== run.schedule || run.preview.from !== state.lastAt || now < run.preview.start) {
+    run.preview = { schedule: run.schedule, from: state.lastAt, start: state.lastAt, next: run.nextAt, extra: 0 };
+  }
+  let countdownAt = concealed ? run.preview.next : state.terminal ? undefined : run.nextAt;
   // Measure from the previous scheduled spin, independent of reserved motion time.
-  let countdownStart = state.lastAt;
+  let countdownStart = run.preview?.start ?? state.lastAt;
   if (countdownAt !== undefined && countdownAt <= now) {
     let checked = 0;
     for (const at of spinTimes(run.schedule, countdownAt - 1)) {
@@ -1612,26 +1619,32 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
         countdownAt = at;
         break;
       }
+      if (concealed) run.preview.extra++;
       countdownStart = at;
       countdownAt = undefined;
-      if (++checked === 128) break;
+      if (!concealed && ++checked === 128) break;
     }
   }
+  if (concealed) {
+    run.preview.start = countdownStart;
+    run.preview.next = countdownAt;
+  }
+  const displayed = queued + (run.preview?.extra ?? 0);
   const scheduledCountdown = countdownAt !== undefined;
-  const finalSpin = state.terminal === 'confirmed' && !timer.wheel.marble
-    ? state.queue.at(-1) ?? state.lastEntry
+  const finalSpin = state.terminal === 'confirmed' && !timer.wheel.marble && !queued
+    ? state.lastEntry
     : null;
   const awaitingContinue = finalSpin?.confirmed && !queued;
-  const finalCaption = queued ? 'Final spin queued' : 'Trigger confirmed';
+  const finalCaption = 'Trigger confirmed';
   const status = run.error || (state.paused
-    ? `Playback paused · ${queued} queued`
+    ? `Playback paused · ${displayed} queued`
     : state.queue[0]?.live && now < state.queue[0].revealAt ? 'Preparing spin…'
-    : queued ? `Playing queue · ${queued} remaining`
+    : queued ? `Playing queue · ${displayed} remaining`
     : state.terminal === 'expired' ? 'Expired' : state.lastEntry?.config.marble
       ? (state.lastEntry.confirmed ? 'Your marble won' : 'Your marble was eliminated') : '');
   for (const view of active) {
     if ((!run.playing?.config?.marble || state.paused) && view.status.textContent !== status) view.status.textContent = status;
-    view.speed.hidden = queued < 2;
+    view.speed.hidden = displayed < 2;
     view.continuation.hidden = !(awaitingContinue || (state.terminal === 'expired' && !queued));
     if (!view.continuation.hidden) {
       view.continuation.onclick = awaitingContinue ? () => {
