@@ -39,7 +39,7 @@ function simulate(input) {
   });
 }
 
-function draw(canvas, frames, player, style, frame) {
+function draw(canvas, frames = [[]], player, style, frame = 0) {
   const context = canvas.getContext('2d');
   const positions = frames[frame];
   context.fillStyle = '#202d49';
@@ -86,6 +86,17 @@ function draw(canvas, frames, player, style, frame) {
   }
 }
 
+export function showMarbleCourse(stack) {
+  const canvas = document.createElement('canvas');
+  canvas.width = course.width;
+  canvas.height = course.height;
+  canvas.setAttribute('aria-label', 'Full marble race course');
+  draw(canvas);
+  stack.classList.add('marble-course');
+  stack.replaceChildren(canvas);
+  return canvas;
+}
+
 export async function playMarble(views, entry, random, paused, alive, checkpoint) {
   const { marble } = entry.config;
   const rules = compileRaces(entry.races);
@@ -120,24 +131,14 @@ export async function playMarble(views, entry, random, paused, alive, checkpoint
       : next.won && marble.finish === 'winners'
         ? frames.findIndex(frame => next.winRanks.every(rank => frame[order[rank] * 2 + 1] >= course.height))
         : frames.length - 1;
-    const canvases = views.map(view => {
-      const canvas = document.createElement('canvas');
-      canvas.width = course.width;
-      canvas.height = course.height;
-      canvas.style.width = '100%';
-      canvas.style.maxWidth = '960px';
-      canvas.setAttribute('aria-label', 'Full marble race course');
-      view.stack.classList.add('marble-course');
-      view.stack.replaceChildren(canvas);
-      return canvas;
-    });
+    const canvases = views.map(view => view.stack.querySelector('canvas') ?? showMarbleCourse(view.stack));
     const completed = await new Promise(resolve => {
       let elapsed = 0;
       let before = performance.now();
       let previousFrame = -1;
       function frame(now) {
         if (!alive()) return resolve(false);
-        if (!paused() && !document.hidden) elapsed += (now - before) * +views[0].speed.value;
+        if (!paused() && !document.hidden) elapsed += Math.max(0, now - before) * +views[0].speed.value;
         before = now;
         const index = Math.min(cutoff, Math.floor(elapsed / marble.duration * (frames.length - 1)));
         if (index !== previousFrame) {
