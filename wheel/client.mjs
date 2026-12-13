@@ -1,7 +1,7 @@
 import { bindManualRaces, rankActions } from '../marble/manual-editor.mjs';
 import { autoRaces, manualRaces, readRange, chooseRange, suggestRankBands } from '../marble/planner.mjs';
 import { compileRaces } from '../marble/model.mjs';
-import { playMarble } from '../marble/playback.mjs';
+import { playMarble, showMarbleCourse } from '../marble/playback.mjs?v=2';
 import { compileForecast, planOutcome } from './model.mjs';
 import { parseWeeklyRules, planFixedSchedule, scheduledOdds, spinDuration, spinTimes } from './schedule.mjs';
 import { angleAt, planMotion, restingAngles, scheduledMotion, wheelRandom } from './animation.mjs?v=2';
@@ -102,6 +102,7 @@ const wheelAspect = 104 / 110;
 
 function observeWheelLayout(card, display, stack, details) {
   function layout() {
+    if (stack.classList.contains('marble-course')) return;
     const count = stack.childElementCount;
     const availableWidth = stack.getBoundingClientRect().width;
     if (!count || !availableWidth) return;
@@ -112,11 +113,8 @@ function observeWheelLayout(card, display, stack, details) {
     let height = 320;
     let maxWheelHeight = 160;
     if (fullscreen) {
-      const cardStyle = getComputedStyle(card);
       const displayStyle = getComputedStyle(display);
-      height = card.clientHeight - details.getBoundingClientRect().height - parseFloat(displayStyle.rowGap)
-        - parseFloat(cardStyle.paddingTop) - parseFloat(cardStyle.paddingBottom)
-        - parseFloat(displayStyle.paddingTop) - parseFloat(displayStyle.paddingBottom);
+      height = display.clientHeight - details.getBoundingClientRect().height - parseFloat(displayStyle.rowGap);
       maxWheelHeight = height;
     }
 
@@ -145,7 +143,7 @@ function observeWheelLayout(card, display, stack, details) {
     if (display.isConnected) layout();
     else observer.disconnect();
   });
-  observer.observe(card);
+  observer.observe(display);
   observer.observe(stack);
   observer.observe(details);
   stackLayouts.set(stack, layout);
@@ -1414,6 +1412,7 @@ export function attachWheel(card, onExpiredContinue, marble) {
   details.append(odds, countdown, progress, status, speed, continuation);
   display.append(stack, details);
   card.append(display);
+  if (marble) showMarbleCourse(stack);
   observeWheelLayout(card, display, stack, details);
   views.set(card, { stack, chance, countdown, progress, status, speed, continuation, onExpiredContinue });
 }
@@ -1494,7 +1493,6 @@ function showWaitingOdds(view, run, smooth) {
   const { config, nextAt, stored: state } = run;
   const odds = scheduledOdds(run.forecast, state.lastAt, state.lastEnd, nextAt);
   if (config.marble) {
-    if (!view.stack.classList.contains('marble-course')) view.stack.replaceChildren();
     view.chance.textContent = percent(Math.exp(odds.logGreen));
     return;
   }
@@ -1649,6 +1647,11 @@ export function updateWheels(cards, timer, user, paintProgress, smooth = true) {
     view.countdown.hidden = !showCountdown;
     view.progress.hidden = !showCountdown || style === 'none';
     view.progress.dataset.style = style;
+    const marbleEntry = run.playing ? null : state.queue[0] ?? state.lastEntry;
+    if (!waiting && marbleEntry?.config.marble) {
+      const chance = percent(Math.exp(marbleEntry.odds.logGreen));
+      if (view.chance.textContent !== chance) view.chance.textContent = chance;
+    }
     if (!view.stack.childElementCount && !run.playing && !waiting) {
       const entry = state.lastEntry ?? state.queue[0];
       if (entry && !entry.config.marble) {
