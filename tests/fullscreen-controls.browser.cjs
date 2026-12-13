@@ -108,9 +108,15 @@ const expose = `window.fullscreenTest = {
       fullscreenTest.enablePair();
       fullscreenTest.set([
         timer,
-        { ...timer, id: 'pinned', name: 'Pinned timer', pinned: true, duration: timer.duration * 2 },
+        { ...timer, id: 'pinned', name: 'Pinned timer', loopCount: 4, loopConfig: { enabled: true }, pinned: true, duration: timer.duration * 2 },
         { ...timer, id: 'early', name: 'Early timer', duration: timer.duration / 2 }
       ]);
+    });
+    assert.equal(await page.getByText('Loops ×4').count(), 0);
+    assert.equal(await page.evaluate(() => fullscreenTest.read().find(t => t.id === 'pinned').loopCount), 4);
+    await page.evaluate(() => {
+      window.nativeRequests = 0;
+      document.querySelector('#pairStage').requestFullscreen = async () => { window.nativeRequests++; };
     });
     const split = page.getByRole('button', { name: 'Split', exact: true });
     const pairIds = () => page.locator('#pairCards .card').evaluateAll(cards => cards.map(card => card.dataset.id));
@@ -122,16 +128,20 @@ const expose = `window.fullscreenTest = {
     await page.locator('#pairStart').click();
     assert.deepEqual(await pairIds(), ['pinned', 'test']);
     assert.equal(await cast.count(), 0);
+    assert.equal(await page.evaluate(() => window.nativeRequests), 0);
     await page.locator('#pairExit').click();
-    await page.locator('#pairScreen').waitFor({ state: 'hidden' });
-    await split.click();
-    assert.equal(await page.locator('#pairFirst').inputValue(), 'pinned');
-    assert.equal(await page.locator('#pairSecond').inputValue(), 'test');
-    await page.keyboard.press('Escape');
-    await split.click({ button: 'right' });
-    assert.deepEqual(await pairIds(), ['pinned', 'test']);
-    assert.equal(await page.evaluate(() => !!document.fullscreenElement), false);
-    await page.locator('#pairExit').click();
+    for (const [open, start] of [['right', 'right'], ['left', 'right'], ['left', 'left']]) {
+      await page.locator('#pairScreen').waitFor({ state: 'hidden' });
+      await split.click({ button: open });
+      assert.ok(await page.locator('#pairPicker').isVisible());
+      assert.equal(await page.locator('#pairFirst').inputValue(), 'pinned');
+      assert.equal(await page.locator('#pairSecond').inputValue(), open === 'right' ? 'test' : 'early');
+      await page.locator('#pairSecond').selectOption('early');
+      await page.locator('#pairStart').click({ button: start });
+      assert.deepEqual(await pairIds(), ['pinned', 'early']);
+      assert.equal(await page.evaluate(() => window.nativeRequests), start === 'left' ? 1 : 0);
+      await page.locator('#pairExit').click();
+    }
     assert.deepEqual(errors, []);
 
     const phone = await browser.newPage({

@@ -23,7 +23,7 @@
       <button class="btn" id="importBtn" type="button">Import</button>
       <input id="importInput" type="file" accept=".json,application/json" hidden>
       <button class="btn" id="tplBtn" aria-haspopup="dialog" aria-controls="templateLibrary" aria-expanded="false">Templates ▾</button>
-      <button class="btn" id="pairOpen" type="button" aria-haspopup="dialog" title="Right-click to reopen your last split in Theater Mode">Split</button>
+      <button class="btn" id="pairOpen" type="button" aria-haspopup="dialog" title="Right-click to choose two timers for Theater Mode">Split</button>
       <button class="btn primary" id="addBtn">New</button>
     </div>
   </div>
@@ -859,7 +859,7 @@
       <div class="field"><label for="pairSecond">Second timer</label><select id="pairSecond"></select></div></div>
       <p class="note">Both timers continue running and can fire their own alerts.</p>
     </div>
-  <div class="fullscreen-popup-footer"><button class="btn primary" id="pairStart" type="button">Open full screen</button></div>
+  <div class="fullscreen-popup-footer"><button class="btn primary" id="pairStart" type="button" title="Right-click to open in Theater Mode">Open full screen</button></div>
 </dialog>
 
 <dialog id="pairScreen" aria-labelledby="pairScreenTitle">
@@ -884,7 +884,7 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=18" defer></script>
-<script src="script.js?v=53" defer></script>
+<script src="script.js?v=54" defer></script>
   <dialog id="wheelOverlapWarning">
     <form method="dialog">
       <p>Runs may overlap and queue during normal playback. We recommend scheduling runs farther apart or shortening the duration. Save this setup anyway?</p>
