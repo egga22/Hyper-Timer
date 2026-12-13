@@ -59,7 +59,8 @@ test('hidden timer still fires reminders and completion while its visual work is
     visualProgress: () => 1, currentAccentColor: () => ({}), updateCardVisuals() {},
     crossedTime: (before, after, threshold) => before > threshold && after <= threshold,
     fireAction: () => reminders++, tone: () => completions++,
-    updateAndSaveTimers: () => saves++, timerLoopsEnabled: () => false,
+    updateAndSaveTimers: async () => { saves++; }, timerLoopsEnabled: () => false,
+    handleLoopRestart: () => false, userPreferences: { autoDeleteOnFinish: false },
     setTimeout() {}, clamp: n => n
   });
   const start = source.indexOf('  function tick(){');
