@@ -386,6 +386,15 @@
             <input id="f_doneTts" type="text" placeholder="e.g., Time's up for {name}">
           </div>
         </div>
+        <div class="field" id="timerAutoDeleteField">
+          <label for="timerAutoDelete">Auto-delete on finish</label>
+          <select id="timerAutoDelete">
+            <option value="default">Use account setting</option>
+            <option value="on">Delete when finished</option>
+            <option value="off">Keep when finished</option>
+          </select>
+          <div class="note">Deleted timers can be restored from Recently deleted on this device for 30 days.</div>
+        </div>
       </details>
       <details id="loopingSection" class="invisible">
         <summary>Looping</summary>
@@ -733,6 +742,13 @@
               <option value="continue">Continue elapsed time</option>
             </select>
           </div>
+          <div class="field">
+            <label class="toggle">
+              <input class="toggle-input" type="checkbox" id="settingsAutoDelete">
+              <span class="toggle-label">Auto-delete timers on finish</span>
+            </label>
+            <div class="note">Applies to countdowns that use the account setting. A timer stays on the board if another loop starts.</div>
+          </div>
           <details id="settingsWheelOdds" hidden>
             <summary>Advanced wheel settings</summary>
             <div class="field">
@@ -884,7 +900,7 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=18" defer></script>
-<script src="script.js?v=54" defer></script>
+<script src="script.js?v=56" defer></script>
   <dialog id="wheelOverlapWarning">
     <form method="dialog">
       <p>Runs may overlap and queue during normal playback. We recommend scheduling runs farther apart or shortening the duration. Save this setup anyway?</p>

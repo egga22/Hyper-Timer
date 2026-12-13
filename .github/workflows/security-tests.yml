@@ -20,5 +20,6 @@ jobs:
       - run: npm audit --omit=dev
       - run: npx playwright install --with-deps chromium
       - run: node tests/password-ui.browser.cjs
+      - run: node tests/auto-delete.browser.cjs
       - run: node --test tests/stack-countdown.browser.cjs
       - run: node tests/wheel-editor.browser.cjs
