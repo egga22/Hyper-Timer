@@ -337,15 +337,19 @@ const assert = require('node:assert/strict');
     assert.deepEqual(await angles(), landed);
     const wheelStatus = page.locator('.card[data-display-style=wheel] [role="status"]');
     await wheelStatus.getByText('Playback paused · 2 queued', { exact: true }).waitFor();
+    await countdown.filter({ hasText: /^Next spin in / }).waitFor();
+    await wheelStatus.getByText('Playback paused · 3 queued', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.readWheelRun().queue.length), 2);
+    await page.reload();
+    await wheelStatus.getByText('Playback paused · 3 queued', { exact: true }).waitFor();
     const reopenedPhone = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
     await reopenedPhone.addInitScript(initPage, 30_000);
     await reopenedPhone.route('**/*', mockSite);
     await reopenedPhone.goto('https://hypertimer.test');
     await reopenedPhone.getByRole('button', { name: 'Resume Wheel playback', exact: true }).waitFor({ timeout: 3000 });
     await resume.click();
-    await wheelStatus.getByText('Playing queue · 2 remaining', { exact: true }).waitFor();
-    // The completed subanimation remains visible while the final result awaits playback.
-    await countdown.filter({ hasText: 'Final spin queued' }).waitFor();
+    await wheelStatus.getByText('Playing queue · 3 remaining', { exact: true }).waitFor();
+    await countdown.filter({ hasText: /^Next spin in / }).waitFor();
     await bar.waitFor();
     const continueWheel = page.locator('.card[data-display-style="wheel"]').getByRole('button', { name: 'Continue', exact: true });
     await continueWheel.waitFor({ state: 'hidden' });
@@ -668,7 +672,7 @@ const assert = require('node:assert/strict');
         lastAt: timer.wheel.anchor, lastEnd: timer.wheel.anchor,
         terminal: undefined, scheduleKey: undefined, matchAt: undefined
       }));
-      const wheel = await import('/wheel/client.mjs?v=36');
+      const wheel = await import('/wheel/client.mjs?v=37');
       const card = document.body.appendChild(document.createElement('article'));
       wheel.attachWheel(card);
       const frames = [];
@@ -702,7 +706,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#f_hours').inputValue(), '0');
     await page.keyboard.press('Escape');
     const cadence = await page.evaluate(async timer => {
-      const wheel = await import('/wheel/client.mjs?v=36');
+      const wheel = await import('/wheel/client.mjs?v=37');
       const editor = wheel.setupEditor();
       const user = 'cadence-regression';
       const anchor = Date.now() - 11_000;
@@ -766,7 +770,7 @@ const assert = require('node:assert/strict');
     assert.equal(cadence.finalCount, 1);
     assert.equal(cadence.resized, true);
     const gmail = await page.evaluate(async source => {
-      const wheel = await import('/wheel/client.mjs?v=36');
+      const wheel = await import('/wheel/client.mjs?v=37');
       const editor = wheel.setupEditor();
       const user = 'gmail-regression';
       const timerA = { ...source, id: 'gmail-a' };
