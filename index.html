@@ -806,6 +806,11 @@
         <label><input id="authUseBackup" type="checkbox"> Use a backup code</label>
       </div>
       <p class="note" id="authStatus" role="status"></p>
+      <div id="authLocalOptions" hidden>
+        <p class="note">You can use timers saved in this browser. Changes stay here while sync is unavailable. Export a backup before switching devices or signing in again.</p>
+        <button class="btn primary" type="button" id="authLocalContinue">Use timers on this device</button>
+        <button class="btn" type="button" id="authLocalExport">Export backup</button>
+      </div>
       <div class="footer-row" style="margin-top:1rem;">
         <a href="#" id="authModeSwitch" class="note" style="cursor:pointer;">Need an account? Sign Up</a>
         <div>
@@ -900,7 +905,7 @@
 
 <script src="cloud-config.js" defer></script>
 <script src="cloud.js?v=18" defer></script>
-<script src="script.js?v=58" defer></script>
+<script src="script.js?v=59" defer></script>
   <dialog id="wheelOverlapWarning">
     <form method="dialog">
       <p>Runs may overlap and queue during normal playback. We recommend scheduling runs farther apart or shortening the duration. Save this setup anyway?</p>
