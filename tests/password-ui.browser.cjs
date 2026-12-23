@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({headless:true,...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{})});
  try {
   const page=await browser.newPage({serviceWorkers:'block'}); const errors=[],requests=[];
-  let requireFactor = false;
+  let requireFactor = false, loginFailure = 0;
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',async route=>{
    const url=new URL(route.request().url());
@@ -14,6 +14,7 @@ const assert=require('node:assert/strict');
     if(process.env.REAL_API_URL) return route.continue();
     const cors={'access-control-allow-origin':'https://hypertimer.test','access-control-allow-headers':'authorization,content-type,if-match,x-two-factor-challenge','access-control-expose-headers':'set-auth-token,x-two-factor-challenge'};
     if(route.request().method()==='OPTIONS') return route.fulfill({status:204,headers:cors});
+    if(url.pathname==='/auth/sign-in/email' && loginFailure) return route.fulfill({status:loginFailure,json:{error:'Sign-in failed'},headers:cors});
     if(url.pathname==='/auth/sign-in/email') return requireFactor
       ? route.fulfill({json:{twoFactorRedirect:true},headers:{...cors,'x-two-factor-challenge':'fixture-challenge'}})
       : route.fulfill({json:{},headers:{...cors,'set-auth-token':'fixture-session'}});
@@ -34,6 +35,27 @@ const assert=require('node:assert/strict');
   page.on('dialog',dialog=>dialog.dismiss().catch(()=>{}));
   await page.goto('https://hypertimer.test');
   await page.locator('#settingsBtn').click(); await page.locator('#settingsLoginBtn').click();
+  if (!process.env.REAL_API_URL) {
+   await page.locator('#auth_email').fill('fixture@example.test');
+   await page.locator('#auth_password').fill('original-password');
+   loginFailure = 500;
+   await page.locator('#authSubmitBtn').click();
+   await page.locator('#authLocalContinue').waitFor();
+   const download = page.waitForEvent('download');
+   await page.locator('#authLocalExport').click();
+   assert.equal(JSON.parse(fs.readFileSync(await (await download).path())).format,'hypertimer-backup');
+   await page.locator('#authLocalContinue').click();
+   assert.equal(await page.evaluate(()=>window.HyperTimerCloud.hasSession()),false);
+   await page.locator('#settingsBtn').click();
+   await page.locator('#settingsLoginBtn').click();
+   loginFailure = 401;
+   await page.locator('#auth_email').fill('fixture@example.test');
+   await page.locator('#auth_password').fill('wrong-password');
+   await page.locator('#authSubmitBtn').click();
+   await page.locator('#authStatus').getByText('Sign-in failed').waitFor();
+   assert.equal(await page.locator('#authLocalContinue').isVisible(),false);
+   loginFailure = 0;
+  }
   await page.locator('#auth_email').fill(process.env.REAL_API_URL?'beta@example.test':'fixture@example.test'); await page.locator('#auth_password').fill(process.env.REAL_API_URL?'beta-password':'original-password'); await page.locator('#authSubmitBtn').click();
   await page.waitForFunction(()=>!document.querySelector('#authDialog').open && !document.querySelector('#settingsSyncBtn').disabled);
   await page.locator('#settingsBtn').click();

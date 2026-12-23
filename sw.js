@@ -1,5 +1,5 @@
-const CACHE_NAME = "hypertimer-shell-v56";
-const APP_SHELL = ["./", "./index.html", "./style.css?v=23", "./script.js?v=58", "./cloud-config.js", "./cloud.js?v=18", "./wheel/client.mjs?v=37", "./wheel/model.mjs", "./wheel/schedule.mjs", "./wheel/animation.mjs?v=2", "./marble/model.mjs", "./marble/planner.mjs", "./marble/course.mjs", "./marble/course-worker.mjs", "./marble/playback.mjs?v=2", "./marble/manual-editor.mjs"];
+const CACHE_NAME = "hypertimer-shell-v57";
+const APP_SHELL = ["./", "./index.html", "./style.css?v=23", "./script.js?v=59", "./cloud-config.js", "./cloud.js?v=18", "./wheel/client.mjs?v=37", "./wheel/model.mjs", "./wheel/schedule.mjs", "./wheel/animation.mjs?v=2", "./marble/model.mjs", "./marble/planner.mjs", "./marble/course.mjs", "./marble/course-worker.mjs", "./marble/playback.mjs?v=2", "./marble/manual-editor.mjs"];
 
 self.addEventListener("install", event => {
   event.waitUntil(

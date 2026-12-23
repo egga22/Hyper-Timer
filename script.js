@@ -3956,6 +3956,7 @@
     $("#authFactorCode").value = "";
     $("#authUseBackup").checked = false;
     $("#authStatus").textContent = "";
+    $("#authLocalOptions").hidden = true;
     $("#auth_email").disabled = $("#auth_password").disabled = false;
     $("#authForgot").hidden = isSignUpMode;
     switchLink.hidden = false;
@@ -3982,6 +3983,13 @@
     }
   }
   
+  $("#authLocalContinue").addEventListener("click", () => {
+    $("#auth_password").value = $("#authFactorCode").value = "";
+    cloud?.cancelFactor?.();
+    closeAuthDialog();
+  });
+  $("#authLocalExport").addEventListener("click", () => exportBtn.click());
+
   async function handleAuthSubmit() {
     const email = $("#auth_email").value.trim();
     const password = $("#auth_password").value;
@@ -3996,6 +4004,8 @@
     
     submitBtn.disabled = true;
     submitBtn.textContent = "Working...";
+    $("#authLocalOptions").hidden = true;
+    $("#authStatus").textContent = "";
 
     try {
       if (factorPending) {
@@ -4006,7 +4016,11 @@
         await handleLogin(email, password);
       }
     } catch (error) {
-      $("#authStatus").textContent = error.message || "Could not sign in. Try again.";
+      const unavailable = error.status >= 500 || error instanceof TypeError || !navigator.onLine;
+      $("#authLocalOptions").hidden = !unavailable;
+      $("#authStatus").textContent = unavailable
+        ? "Can’t reach your cloud account right now. Try again later or continue without signing in."
+        : error.message || "Could not sign in. Try again.";
     } finally {
         submitBtn.disabled = false;
         const currentModeIsSignUp = $("#authTitle").textContent === "Sign Up";
