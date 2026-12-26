@@ -349,7 +349,7 @@ function registerTools(server, services) {
           const patch = JSON.stringify({ timers: result.timers, templates: result.templates,
             ...(result.timers && { last_modified: timestamp(now) }) });
           if (Buffer.byteLength(patch) > 20 * 1024 * 1024) return toolError('The timer board exceeded its cloud storage limit.');
-          const { rows: saved } = await pool.query(`UPDATE timer_accounts a
+          const { rows: saved } = pool.d1 ? await pool.patch(principal.userId,JSON.parse(patch),currentRevision,principal.keyHash) : await pool.query(`UPDATE timer_accounts a
             SET payload = a.payload || $2::jsonb, revision = a.revision + 1, updated_at = now()
             WHERE a.user_id = $1 AND a.revision = $3::bigint
               AND EXISTS (SELECT 1 FROM timer_mcp_keys k WHERE k.user_id = a.user_id

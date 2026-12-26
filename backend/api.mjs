@@ -109,7 +109,7 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     try { body = validatePatch(await c.req.json()); } catch { return c.json({ error: 'Invalid update or protected field' }, 400); }
     const revision = c.req.header('if-match');
     if (!revision || !/^\d+$/.test(revision)) return c.json({ error: 'Sync before saving' }, 428);
-    const { rows } = await pool.query(`UPDATE timer_accounts SET payload = payload || $2::jsonb, revision = revision + 1, updated_at = now()
+    const { rows } = pool.d1 ? await pool.patch(c.get('userId'),body,revision) : await pool.query(`UPDATE timer_accounts SET payload = payload || $2::jsonb, revision = revision + 1, updated_at = now()
       WHERE user_id = $1 AND revision = $3::bigint RETURNING *`, [c.get('userId'), JSON.stringify(body), revision]);
     if (!rows[0]) return c.json({ error: 'Cloud data changed. Sync before saving again.' }, 409);
     return c.json(accountResponse(rows[0]));
@@ -128,7 +128,7 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
       return c.json({ error: 'Invalid Wheel playback state' }, 400);
     }
     // Update only playback state so concurrent timer edits retain their normal revision checks.
-    const { rows } = await pool.query(`UPDATE timer_accounts
+    const { rows } = pool.d1 ? await pool.playback(userId,body.id,body.paused) : await pool.query(`UPDATE timer_accounts
       SET payload = jsonb_set(payload, '{wheelPlayback}',
         CASE WHEN $3::boolean THEN coalesce(payload->'wheelPlayback', '{}') || jsonb_build_object($2::text, true)
           ELSE coalesce(payload->'wheelPlayback', '{}') - $2::text END)
@@ -141,6 +141,8 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
   const prepareRss = addWheelRss(app, { auth });
   const validateGmail = addWheelGmail(app, { pool, auth, origins });
   if (mcp) addTimerMcp(app, { pool, auth, prepareRss, validateGmail, ...mcp });
-  app.onError((_error, c) => c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));
+  app.onError((error, c) => error.code === 'D1_QUOTA'
+    ? c.json({ error: 'Cloud sync reached its daily limit. Local timers remain available. Try again after midnight UTC.' }, 503)
+    : c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));
   return app;
 }

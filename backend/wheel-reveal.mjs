@@ -14,7 +14,7 @@ export function addWheelReveal(app, { pool, auth }) {
     }
     const { id, at } = body;
     const userId = session.user.id;
-    const { rows: [board] } = await pool.query(
+    const { rows: [board] } = pool.d1 ? await pool.board(userId,id) : await pool.query(
       `SELECT role_original, timer->'wheel' AS wheel, payload->'wheelReveal'->$2::text AS reveal
         FROM timer_accounts, jsonb_array_elements(coalesce(payload->'timers', '[]')) AS timer
         WHERE user_id = $1 AND timer->>'id' = $2 AND timer->>'style' = 'wheel'`, [userId, id]);
@@ -58,7 +58,7 @@ export function addWheelReveal(app, { pool, auth }) {
 
     // A single row update picks one result and timestamp across concurrent devices.
     // Keep just the most recent reveal per timer to bound storage.
-    const { rows: [saved] } = await pool.query(`UPDATE timer_accounts
+    const { rows: [saved] } = pool.d1 ? await pool.reveal(userId,id,wheel,{at,trigger,earliest,matchId},DELIVERY_WINDOW_MS) : await pool.query(`UPDATE timer_accounts
       SET payload = jsonb_set(payload, '{wheelReveal}', coalesce(payload->'wheelReveal', '{}') ||
         jsonb_build_object($2::text, CASE
           WHEN payload->'wheelReveal'->$2::text->>'trigger' = $4

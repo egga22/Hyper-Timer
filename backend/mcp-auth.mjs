@@ -215,10 +215,12 @@ ${hidden}
     const accessToken = generateToken();
     const refreshToken = generateToken();
     const credentialHashes = [hash(accessToken), hash(refreshToken), clientId, redirectUri];
+    const offlineCheck = pool.d1 ? "instr(' ' || oauth_grant.scope || ' ', ' ' || $7 || ' ') > 0" : "$7 = ANY (string_to_array(oauth_grant.scope, ' '))";
+    const returning = pool.d1 ? 'scope' : 'oauth_grant.scope';
     const tokenUpdate = `UPDATE timer_mcp_oauth_grants AS oauth_grant
       SET access_hash = $1, access_expires_at = now() + interval '1 hour',
-        refresh_hash = CASE WHEN $7 = ANY (string_to_array(oauth_grant.scope, ' ')) THEN $2 END,
-        refresh_expires_at = CASE WHEN $7 = ANY (string_to_array(oauth_grant.scope, ' ')) THEN now() + interval '30 days' END
+        refresh_hash = CASE WHEN ${offlineCheck} THEN $2 END,
+        refresh_expires_at = CASE WHEN ${offlineCheck} THEN now() + interval '30 days' END
       FROM timer_mcp_keys AS connection
       WHERE oauth_grant.key_hash = connection.key_hash AND connection.expires_at > now()
         AND oauth_grant.client_id = $3 AND oauth_grant.redirect_uri = $4`;
@@ -233,16 +235,19 @@ ${hidden}
       ({ rows } = await pool.query(`${tokenUpdate}
           AND oauth_grant.code_hash = $5 AND oauth_grant.code_challenge = $6
           AND oauth_grant.access_hash IS NULL AND oauth_grant.expires_at > now()
-        RETURNING oauth_grant.scope`, [...credentialHashes, hash(code), codeChallenge, OFFLINE]));
+        RETURNING ${returning}`, [...credentialHashes, hash(code), codeChallenge, OFFLINE]));
     } else {
       const refresh = params.get('refresh_token') ?? '';
       if (!PKCE_CHALLENGE.test(refresh)) return oauthError(c, 'invalid_grant', 'Invalid refresh token.');
       const requestedScopes = params.get('scope');
       ({ rows } = await pool.query(`${tokenUpdate}
           AND oauth_grant.refresh_hash = $5 AND oauth_grant.refresh_expires_at > now()
-          AND ($6::text IS NULL OR string_to_array($6, ' ') @> string_to_array(oauth_grant.scope, ' ')
-            AND string_to_array($6, ' ') <@ string_to_array(oauth_grant.scope, ' '))
-        RETURNING oauth_grant.scope`, [...credentialHashes, hash(refresh), requestedScopes, OFFLINE]));
+          AND ${pool.d1 ? `($6 IS NULL OR (
+            NOT EXISTS (SELECT value FROM json_each($6) EXCEPT SELECT value FROM json_each('["'||replace(oauth_grant.scope,' ','","')||'"]'))
+            AND NOT EXISTS (SELECT value FROM json_each('["'||replace(oauth_grant.scope,' ','","')||'"]') EXCEPT SELECT value FROM json_each($6))))` :
+            `($6::text IS NULL OR string_to_array($6, ' ') @> string_to_array(oauth_grant.scope, ' ')
+            AND string_to_array($6, ' ') <@ string_to_array(oauth_grant.scope, ' '))`}
+        RETURNING ${returning}`, [...credentialHashes, hash(refresh), pool.d1 && requestedScopes!==null ? JSON.stringify(requestedScopes.split(' ')) : requestedScopes, OFFLINE]));
     }
     if (!rows.length) return oauthError(c, 'invalid_grant', 'Invalid, expired, or already used OAuth credential.');
     const scope = rows[0].scope;

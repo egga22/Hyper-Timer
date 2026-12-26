@@ -151,7 +151,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       if (typeof change.emailAddress !== 'string' || !/^\d{1,24}$/.test(String(change.historyId))) return c.body(null, 400);
     } catch { return c.body(null, 400); }
     await pool.query(`UPDATE wheel_gmail_connections SET history_signal = $2::numeric
-      WHERE gmail_address = $1 AND (history_signal IS NULL OR history_signal < $2::numeric)`,
+      WHERE gmail_address = $1 AND (history_signal IS NULL OR ${pool.d1 ? '(length(history_signal),history_signal) < (length($2),$2)' : 'history_signal < $2::numeric'})`,
     [change.emailAddress.toLowerCase(), String(change.historyId)]);
     return c.body(null, 204);
   });
@@ -226,7 +226,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     }
     const delivery = await parseTriggerDelivery(c.req.raw);
     if (!delivery.ok || delivery.invocation.type !== 'schedule') return c.body(null, 403);
-    const { rows } = await pool.query(`WITH due AS (
+    const { rows } = pool.d1 ? await pool.due(Date.now()-600000) : await pool.query(`WITH due AS (
       SELECT k.user_id, k.timer_id, timer->'wheel' AS wheel, c.refresh_ciphertext, c.gmail_address
       FROM wheel_gmail_decision_keys k
       JOIN wheel_gmail_connections c ON c.user_id = k.user_id AND c.read_messages
@@ -413,7 +413,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       if (!examples.some(example => example.message_id !== id)) continue;
       if (!await decisions.check({ scope, id, settings: decision, key: apiKey, examples,
         read: () => readDecisionEmail(access, label, id) })) continue;
-      const result = await pool.query(`UPDATE wheel_gmail_decision_keys k
+      const result = pool.d1 ? await pool.match(userId,timerId,credential.ciphertext,trigger,at,connection.refresh_ciphertext,since,cutoff,decision) : await pool.query(`UPDATE wheel_gmail_decision_keys k
         SET match_trigger = $4, match_at = CASE WHEN k.match_trigger = $4 THEN least(k.match_at, $5) ELSE $5 END
         FROM wheel_gmail_connections c, timer_accounts a
         WHERE k.user_id = $1 AND k.timer_id = $2 AND k.ciphertext = $3 AND c.user_id = k.user_id
@@ -484,7 +484,7 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       const { messages = [], nextPageToken } = await list(access, label, 20, page);
       const ids = messages.map(message => message.id);
       const { rows } = await pool.query(
-        `SELECT message_id, interesting FROM wheel_gmail_examples WHERE ${exampleScope} AND message_id = ANY($5::text[])`,
+        `SELECT message_id, interesting FROM wheel_gmail_examples WHERE ${exampleScope} AND message_id ${pool.d1 ? 'IN (SELECT value FROM json_each($5))' : '= ANY($5::text[])'}`,
         [...scope, ids]);
       const ratings = new Map(rows.map(row => [row.message_id, row.interesting]));
       const matches = await Promise.all(messages.map(async message => ({
