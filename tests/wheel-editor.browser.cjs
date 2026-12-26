@@ -678,8 +678,17 @@ const assert = require('node:assert/strict');
       const frames = [];
       const paint = (_canvas, _timer, duration, remaining, style) => frames.push({ duration, remaining, style });
       wheel.updateWheels([card], timer, 'regression', paint);
-      await new Promise(resolve => setTimeout(resolve, 150));
-      wheel.updateWheels([card], timer, 'regression', paint);
+      // Advance one isolated paint without sleeping or skewing other devices.
+      const wall = Date.now;
+      const monotonic = performance.now.bind(performance);
+      try {
+        Date.now = () => wall() + 150;
+        performance.now = () => monotonic() + 150;
+        wheel.updateWheels([card], timer, 'regression', paint);
+      } finally {
+        Date.now = wall;
+        delete performance.now;
+      }
       const status = card.querySelector('[role=status]').textContent;
       card.remove();
       return { frames, status };
