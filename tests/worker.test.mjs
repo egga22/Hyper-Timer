@@ -71,7 +71,7 @@ test('Worker refuses a missing database, disallowed web origins and unsigned Gma
   assert.match((await response.json()).error, /Local timers remain available/);
 });
 
-test('Both clients use the same Worker and public-only feed egress is enabled', () => {
+test('Both clients use the same Worker with public-only fetch and redirect rejection', () => {
   const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
   const config = JSON.parse(read('backend/wrangler.jsonc'));
   const apiUrl = read('cloud-config.js').match(/HYPER_TIMER_API_URL = '([^']+)'/)[1];
@@ -80,4 +80,5 @@ test('Both clients use the same Worker and public-only feed egress is enabled', 
   assert.deepEqual(config.triggers.crons, ['* * * * *']);
   assert.equal(config.d1_databases[0].binding, 'DB');
   assert.ok(config.compatibility_flags.includes('global_fetch_strictly_public'));
+  assert.ok(config.compatibility_flags.includes('fetch_redirect_error'));
 });
