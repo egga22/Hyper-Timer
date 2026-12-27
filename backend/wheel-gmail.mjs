@@ -1,7 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 
-import { parseTriggerDelivery } from '@neon/functions/hono';
 import { createGmailDecisions, decisionEmail, decisionSettings } from './wheel-gmail-decisions.mjs';
 
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
@@ -56,7 +55,7 @@ function reviewBody(part, mimeType, depth = 0) {
   return '';
 }
 
-export function addWheelGmail(app, { pool, auth, origins, env = process.env, fetcher = fetch }) {
+export function addWheelGmail(app, { pool, auth, origins, env = process.env, fetcher = fetch, jobs = {} }) {
   const decisions = createGmailDecisions(fetcher);
   const id = env.WHEEL_GOOGLE_CLIENT_ID;
   const secret = env.WHEEL_GOOGLE_CLIENT_SECRET;
@@ -156,12 +155,9 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     return c.body(null, 204);
   });
 
-  app.post('/api/wheel/renew', async c => {
-    const renewalKey = env.WHEEL_RENEWAL_KEY;
-    const correct = renewalKey && renewalKey.length >= 32 &&
-      timingSafeEqual(Buffer.from(stateHash(c.req.header('authorization') || '')),
-        Buffer.from(stateHash(`Bearer ${renewalKey}`)));
-    if (!configured || !pushEnabled || !correct) return c.body(null, 403);
+  // Only the runtime scheduler gets these callbacks. No public HTTP trigger or URL token.
+  jobs.renew = async () => {
+    if (!configured || !pushEnabled) return { renewed: 0, needsAttention: 0 };
     const { rows } = await pool.query(`SELECT c.user_id, c.refresh_ciphertext
       FROM wheel_gmail_connections c JOIN timer_accounts a ON c.user_id = a.user_id
       WHERE lower(trim(a.role_original #>> '{}')) IN ('owner', 'beta tester')
@@ -172,9 +168,9 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       const access = (await token({ grant_type: 'refresh_token', refresh_token: refresh })).access_token;
       await watch(access, row.user_id);
     }));
-    return c.json({ renewed: results.filter(result => result.status === 'fulfilled').length,
-      needsAttention: results.filter(result => result.status === 'rejected').length });
-  });
+    return { renewed: results.filter(result => result.status === 'fulfilled').length,
+      needsAttention: results.filter(result => result.status === 'rejected').length };
+  };
 
   app.get('/api/wheel/callback', async c => {
     if (!configured) return c.text('Gmail setup is incomplete.', 503);
@@ -218,14 +214,8 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
     return c.redirect(destination.href, 303);
   });
 
-  app.post('/api/wheel/background/:proof', async c => {
-    const proof = env.WHEEL_BACKGROUND_TOKEN;
-    if (!configured || !proof || proof.length < 32 ||
-        !timingSafeEqual(Buffer.from(stateHash(c.req.param('proof'))), Buffer.from(stateHash(proof)))) {
-      return c.body(null, 404);
-    }
-    const delivery = await parseTriggerDelivery(c.req.raw);
-    if (!delivery.ok || delivery.invocation.type !== 'schedule') return c.body(null, 403);
+  jobs.scan = async () => {
+    if (!configured) return { checked: 0, failed: 0 };
     const { rows } = pool.d1 ? await pool.due(Date.now()-600000) : await pool.query(`WITH due AS (
       SELECT k.user_id, k.timer_id, timer->'wheel' AS wheel, c.refresh_ciphertext, c.gmail_address
       FROM wheel_gmail_decision_keys k
@@ -249,8 +239,8 @@ export function addWheelGmail(app, { pool, auth, origins, env = process.env, fet
       return scanDecision({ userId: row.user_id, connection: row, credential: row,
         body: { timerId: row.timer_id, label: decision.label, decision, since, cutoff } });
     }));
-    return c.json({ checked: results.length, failed: results.filter(result => result.status === 'rejected').length });
-  });
+    return { checked: results.length, failed: results.filter(result => result.status === 'rejected').length };
+  };
 
   app.use('/api/wheel/*', async (c, next) => {
     if (!configured) return fail(c, 503, 'Gmail connection is awaiting service setup.');

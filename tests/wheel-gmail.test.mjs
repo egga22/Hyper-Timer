@@ -66,7 +66,7 @@ test('AI Gmail access explicitly requests read-only consent', async () => {
 test('saved credentials are encrypted and the scheduler stores a match without a browser session', async () => {
   const app = new Hono();
   const apiKey = 'synthetic-key-for-timer-one';
-  const schedulerToken = 'x'.repeat(48);
+  const jobs = {};
   const at = Date.now() - 1000;
   const wheel = {
     startedAt: at - 10_000, cutoff: at + 60_000,
@@ -137,10 +137,10 @@ test('saved credentials are encrypted and the scheduler stores a match without a
     if (String(url).endsWith('/embeddings')) return Response.json({ data: [{ embedding: Array(1536).fill(.01) }] });
     return Response.json({ status: 'completed', output: [{ content: [{ type: 'output_text', text: '{"interesting":true}' }] }] });
   };
-  addWheelGmail(app, { pool, fetcher, origins: [webOrigin], env: {
+  addWheelGmail(app, { pool, fetcher, jobs, origins: [webOrigin], env: {
     WHEEL_GOOGLE_CLIENT_ID: 'client', WHEEL_GOOGLE_CLIENT_SECRET: 'secret',
     WHEEL_GOOGLE_REDIRECT_URI: googleOrigin + '/api/wheel/callback',
-    WHEEL_GMAIL_KEY: Buffer.alloc(32, 9).toString('base64'), WHEEL_BACKGROUND_TOKEN: schedulerToken
+    WHEEL_GMAIL_KEY: Buffer.alloc(32, 9).toString('base64')
   }, auth: { api: { getSession: async ({ headers }) => {
     const id = headers.get('authorization');
     return id ? { user: { id } } : null;
@@ -156,16 +156,10 @@ test('saved credentials are encrypted and the scheduler stores a match without a
   assert.deepEqual(await (await post('decision-key', { timerId: 'one', apiKey }, 'owner')).json(), { configured: true });
   assert.deepEqual(await (await post('decision-key', { timerId: 'one' }, 'another-user')).json(), { configured: false });
   assert.deepEqual(await (await post('decision-key', { timerId: 'two' }, 'owner')).json(), { configured: false });
-  assert.equal((await post('background/wrong', {})).status, 404);
-  assert.equal((await post('background/' + schedulerToken, {})).status, 403);
-  const background = await app.request('/api/wheel/background/' + schedulerToken, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-neon-trigger-invocation-id': 'scheduled' },
-    body: JSON.stringify({
-      version: 1, invocation_id: 'scheduled', trigger: { id: 't', name: 'test', type: 'schedule' },
-      data: { scheduled_at: new Date().toISOString() }
-    })
-  });
-  assert.deepEqual(await background.json(), { checked: 1, failed: 0 });
+  assert.equal((await post('background/wrong', {})).status, 401);
+  assert.equal((await post('background/scheduled', {}, 'owner')).status, 404);
+  assert.equal(saved.match_at, undefined);
+  assert.deepEqual(await jobs.scan(), { checked: 1, failed: 0 });
   assert.equal(saved.match_at, at);
   const matches = await post('matches', {
     timerId: 'one', label: 'Label_1', decision: wheel.gmailDecision, since: wheel.startedAt, cutoff: wheel.cutoff

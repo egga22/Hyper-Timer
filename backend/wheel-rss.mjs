@@ -15,6 +15,7 @@ const ATOM = 'http://www.w3.org/2005/Atom';
 function feedUrl(value) {
   const url = typeof value === 'string' && value.length <= 2048 && URL.parse(value);
   if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
+      !url.hostname.includes('.') || /(?:^|\.)(?:localhost|internal|local|home\.arpa)\.?$/i.test(url.hostname) ||
       isIP(url.hostname.replace(/^\[|\]$/g, ''))) {
     throw new Error('Enter a public HTTPS feed URL without credentials or a custom port.');
   }
@@ -37,30 +38,44 @@ function publicLookup(hostname, options, callback) {
   });
 }
 
-async function fetchFeed(url) {
+const feedHeaders = { Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1' };
+async function nodeRequest(url, signal) {
+  // Keep the address check bound to the socket on Node.
+  const res = await new Promise((resolve, reject) => {
+    const req = request(url, { agent: false, lookup: publicLookup, signal, headers: feedHeaders }, resolve);
+    req.on('error', reject);
+    req.end();
+  });
+  return { status: res.statusCode, location: res.headers.location, length: res.headers['content-length'],
+    close: () => res.destroy(), body: res };
+}
+
+// Only use this transport on Workers with public Internet fetch and no private network binding.
+export function readWorkerFeed(url, fetcher = fetch) {
+  return fetchFeed(url, async (target, signal) => {
+    const res = await fetcher(target, { redirect: 'manual', headers: feedHeaders, signal });
+    return { status: res.status, location: res.headers.get('location'), length: res.headers.get('content-length'),
+      close: () => res.body?.cancel(), body: res.body };
+  });
+}
+
+async function fetchFeed(initial, open = nodeRequest) {
+  let url = feedUrl(initial.href);
   const signal = AbortSignal.timeout(8000);
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const response = await new Promise((resolve, reject) => {
-      // The socket connects using the same address checked by this lookup.
-      const req = request(url, {
-        agent: false, lookup: publicLookup, signal,
-        headers: { Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.1' }
-      }, resolve);
-      req.on('error', reject);
-      req.end();
-    });
-    if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
-      response.destroy();
-      url = feedUrl(new URL(response.headers.location, url).href);
+    const response = await open(url, signal);
+    if ([301, 302, 303, 307, 308].includes(response.status) && response.location) {
+      await response.close();
+      url = feedUrl(new URL(response.location, url).href);
       continue;
     }
-    if (response.statusCode !== 200 || Number(response.headers['content-length']) > MAX_BYTES) {
-      response.destroy();
+    if (response.status !== 200 || !response.body || Number(response.length) > MAX_BYTES) {
+      await response.close();
       throw new Error('The feed is unavailable or too large.');
     }
     const chunks = [];
     let size = 0;
-    for await (const chunk of response) {
+    for await (const chunk of response.body) {
       size += chunk.length;
       if (size > MAX_BYTES) throw new Error('The feed is too large.');
       chunks.push(chunk);

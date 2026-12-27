@@ -1,7 +1,7 @@
 import { addWheelReveal } from './wheel-reveal.mjs';
 import { addTimerMcp } from './timer-mcp.mjs';
 import { addWheelGmail, MAIL_REVIEW_ORIGIN } from './wheel-gmail.mjs';
-import { addWheelRss } from './wheel-rss.mjs';
+import { addWheelRss, readWorkerFeed } from './wheel-rss.mjs';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
@@ -26,7 +26,7 @@ export function safeAccount(row) {
     timers: row.payload.timers ?? [], templates: row.payload.templates ?? [], Settings: row.payload.Settings ?? row.payload.settings ?? row.payload.preferences,
     preferences: row.payload.preferences, last_modified: row.payload.last_modified, revision: String(row.revision) };
 }
-export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = null, openaiAppsChallenge }) {
+export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = null, openaiAppsChallenge, env, jobs }) {
   const app = new Hono();
   const mcpOrigin = mcp?.oauth ? new URL(mcp.apiUrl).origin : null;
   const accountResponse = row => mcp ? { ...safeAccount(row), agentConnections: true } : safeAccount(row);
@@ -138,10 +138,11 @@ export function createApp({ pool, auth, origins, signupsEnabled = false, mcp = n
     return c.json({ paused: body.paused });
   });
   addWheelReveal(app, { pool, auth });
-  const prepareRss = addWheelRss(app, { auth });
-  const validateGmail = addWheelGmail(app, { pool, auth, origins });
+  const prepareRss = addWheelRss(app, { auth, readFeed: env?.DB ? readWorkerFeed : undefined });
+  const validateGmail = addWheelGmail(app, { pool, auth, origins, env, jobs });
   if (mcp) addTimerMcp(app, { pool, auth, prepareRss, validateGmail, ...mcp });
-  app.onError((error, c) => error.code === 'D1_QUOTA'
+  app.onError((error, c) => (error.code === 'D1_QUOTA' ||
+    (pool.d1 && /daily (?:row )?(?:read|write)s? limit/i.test(error.message)))
     ? c.json({ error: 'Cloud sync reached its daily limit. Local timers remain available. Try again after midnight UTC.' }, 503)
     : c.json({ error: 'Cloud request failed. Your local data is retained.' }, 500));
   return app;

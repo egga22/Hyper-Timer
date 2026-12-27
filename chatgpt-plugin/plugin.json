@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "hyper-timer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "View, create, and update timers on your Hyper-Timer board.",
   "homepage": "https://hyper-timer.pages.dev/",
   "repository": "https://github.com/egga22/Hyper-Timer",
