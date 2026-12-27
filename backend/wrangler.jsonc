@@ -1,0 +1,26 @@
+{
+  "name": "hyper-timer-api",
+  "main": "../dist-worker/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hyper-timer",
+      "database_id": "e525dcd4-c493-4a42-8a2b-0371727267d2"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "no_bundle": true,
+  "find_additional_modules": false
+}

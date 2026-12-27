@@ -32,7 +32,9 @@ export function createAuth(pool, env) {
       customRules: { '/sign-in/email': { window: 60, max: 5 }, '/sign-up/email': { window: 60, max: 3 },
         '/change-password': { window: 60, max: 5 }, '/request-password-reset': { window: 300, max: 3 },
         '/reset-password': { window: 60, max: 5 } } },
-    advanced: { useSecureCookies: !env.API_URL.startsWith('http://localhost'), database: { generateId: () => crypto.randomUUID() } },
+    advanced: {
+      ...(env.DB ? { ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } } : {}),
+      useSecureCookies: !env.API_URL.startsWith('http://localhost'), database: { generateId: () => crypto.randomUUID() } },
     logger: { level: 'error' }
   });
 }

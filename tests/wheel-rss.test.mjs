@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Hono } from 'hono';
-import { addWheelRss, isPublicFeedAddress, matchFeed, parseFeed } from '../backend/wheel-rss.mjs';
+import { addWheelRss, isPublicFeedAddress, matchFeed, parseFeed, readWorkerFeed } from '../backend/wheel-rss.mjs';
 
 const rss = entries => `<rss version="2.0"><channel>${entries}</channel></rss>`;
 const start = Date.parse('2026-12-01T20:00:00Z');
@@ -108,4 +108,27 @@ test('advanced RSS combines feeds, applies keyword rules, and resolves only appr
   assert.deepEqual(checked.sort(), ['Release confirmed', 'Release recap']);
   assert.deepEqual(await (await call('matches', { ...verified, baseline })).json(), { earliest: null });
   assert.equal(checked.length, 2);
+});
+
+test('Worker feed transport rechecks redirects and bounds streamed bytes', async () => {
+  const url = new URL('https://feeds.example/start');
+  const calls = [];
+  const [item] = await readWorkerFeed(url, async (target, init) => {
+    calls.push(target.pathname);
+    assert.equal(init.redirect, 'manual');
+    assert.deepEqual(Object.keys(init.headers), ['Accept']);
+    return calls.length === 1 ? new Response(null, { status: 302, headers: { Location: '/end' } })
+      : new Response(rss('<item><title>Public</title></item>'));
+  });
+  assert.equal(item.title, 'Public');
+  assert.deepEqual(calls, ['/start', '/end']);
+  for (const target of ['https://127.0.0.1/', 'https://service.local/', 'http://feeds.example/', 'https://user@feeds.example/']) {
+    let requests = 0;
+    await assert.rejects(readWorkerFeed(url, async () => {
+      requests++;
+      return Response.redirect(target);
+    }), /public HTTPS/);
+    assert.equal(requests, 1);
+  }
+  await assert.rejects(readWorkerFeed(url, async () => new Response(new Uint8Array(2 * 1024 * 1024 + 1))), /too large/);
 });

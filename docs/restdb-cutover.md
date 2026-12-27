@@ -1,6 +1,6 @@
 # Hyper-Timer security migration and RestDB handoff
 
-Prepared November 16, 2026. **Not cut over.** The public website still uses RestDB. The replacement frontend must not merge/deploy before final data reconciliation. Both real-data Neon targets are intentionally closed (`migration_state.ready = false`); synthetic integration alone is open for testing.
+Historical handoff from November 16, 2026. The notes and deployment inventory below describe the original RestDB transition. For current production hosting, recovery and releases use the [Worker and D1 guide](../backend/d1/README.md).
 
 ## What is preserved
 

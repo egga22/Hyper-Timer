@@ -1,16 +1,15 @@
 import { build } from 'esbuild';
-import { mkdir, writeFile } from 'node:fs/promises';
 
-const postgres = process.argv.includes('--postgres');
-await mkdir('dist-backend', { recursive: true });
+if (process.argv.includes('--postgres')) throw new Error('The live API requires its D1 binding.');
 await build({
-  entryPoints: [postgres ? 'backend/index.mjs' : 'backend/d1/entry.mjs'],
-  outfile: 'dist-backend/index.mjs',
+  entryPoints: ['backend/index.mjs'],
+  outfile: 'dist-worker/index.mjs',
   minify: true,
   bundle: true,
   platform: 'node',
-  target: 'node24',
+  target: 'es2022',
+  conditions: ['workerd', 'worker', 'browser'],
+  external: ['cloudflare:*'],
   format: 'esm',
   banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' }
 });
-await writeFile('dist-backend/package.json', '{"type":"module"}');

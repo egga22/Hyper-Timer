@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@neon/functions": "0.11.0",
     "better-auth": "1.7.25",
     "hono": "^4.11.0",
     "ipaddr.js": "^2.5.0",
