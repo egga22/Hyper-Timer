@@ -9,6 +9,7 @@ on:
       - 'README.md'
       - 'docs/**/*.md'
       - '.github/workflows/**'
+      - '.github/ci/**'
       - 'RECORD_ID_ANALYSIS.md'
       - 'tests/**'
   push:
@@ -17,6 +18,7 @@ on:
       - 'README.md'
       - 'docs/**/*.md'
       - '.github/workflows/**'
+      - '.github/ci/**'
       - 'RECORD_ID_ANALYSIS.md'
       - 'tests/**'
     branches: [main]
@@ -25,6 +27,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
+  actions: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -36,41 +39,47 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Select coverage for this diff
+        id: scope
+        env:
+          PREVIOUS: ${{ github.event.before }}
+        run: bash .github/ci/browser-scope.sh
+      - name: Match a successful PR against the merged tree
+        id: previous
+        env:
+          CI_COVERAGE: ${{ steps.scope.outputs.mode }}
+          CI_WORKFLOW: .github/workflows/security-tests.yml
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node .github/ci/verified-pr.mjs
       - run: npm ci
+      - name: Check the worker configuration
+        if: steps.previous.outputs.run == '' && steps.scope.outputs.mode == 'worker'
+        run: node --test tests/worker.test.mjs
       - run: npm test
+        if: steps.previous.outputs.run == '' && steps.scope.outputs.mode != 'worker'
       - run: npm run backend:build
       - run: npm audit --omit=dev
       - name: Select browser coverage
-        id: scope
-        shell: bash
-        run: |
-          # Checkout tests the PR merge commit. Its first parent is the base.
-          mode=full
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-            mode=none
-            while IFS= read -r -d '' file; do
-              case "$file" in
-                docs/*|README.md|LICENSE|AGENTS.md|RECORD_ID_ANALYSIS.md) ;;
-                tests/password-ui.browser.cjs|backend/recovery-mail.mjs)
-                  [[ "$mode" == full ]] || mode=password ;;
-                *) mode=full; break ;;
-              esac
-            done < "$RUNNER_TEMP/changed"
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+        id: browsers
+        if: steps.previous.outputs.run == '' && (steps.scope.outputs.mode == 'full' || steps.scope.outputs.mode == 'password')
+        run: echo "enabled=true" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        if: steps.scope.outputs.mode != 'none'
+        if: steps.browsers.outputs.enabled == 'true'
         with:
           path: ~/.cache/ms-playwright
           key: chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps --only-shell chromium
-        if: steps.scope.outputs.mode != 'none'
+        if: steps.browsers.outputs.enabled == 'true'
       - run: node tests/password-ui.browser.cjs
-        if: steps.scope.outputs.mode != 'none'
+        if: steps.browsers.outputs.enabled == 'true'
       - run: node tests/auto-delete.browser.cjs
-        if: steps.scope.outputs.mode == 'full'
+        if: steps.browsers.outputs.enabled == 'true' && steps.scope.outputs.mode == 'full'
       - run: node --test tests/stack-countdown.browser.cjs
-        if: steps.scope.outputs.mode == 'full'
+        if: steps.browsers.outputs.enabled == 'true' && steps.scope.outputs.mode == 'full'
       - run: node tests/wheel-editor.browser.cjs
-        if: steps.scope.outputs.mode == 'full'
+        if: steps.browsers.outputs.enabled == 'true' && steps.scope.outputs.mode == 'full'
+
+      # This step can succeed only after the selected checks finish on the PR merge tree.
+      - name: Verified ${{ steps.scope.outputs.mode }} ${{ github.event.pull_request.base.sha }} ${{ steps.previous.outputs.tree }}
+        if: steps.previous.outputs.tree != '' && (steps.scope.outputs.mode == 'full' || steps.scope.outputs.mode == 'worker')
+        run: echo "PR coverage recorded"
