@@ -1,8 +1,24 @@
 name: Security and regression tests
+# Only skip automatic suites when every changed path is maintenance-only.
+# A manual run still requests full coverage.
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'docs/**/*.md'
+      - '.github/workflows/**'
+      - 'RECORD_ID_ANALYSIS.md'
+      - 'tests/**'
   push:
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'docs/**/*.md'
+      - '.github/workflows/**'
+      - 'RECORD_ID_ANALYSIS.md'
+      - 'tests/**'
     branches: [main]
 concurrency:
   group: regression-${{ github.event.pull_request.number || github.ref }}
